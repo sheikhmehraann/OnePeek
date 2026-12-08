@@ -27,6 +27,23 @@ class SubscriptionPolicyTest {
     )
 
     @Test
+    fun selectsAutoRenewingNonUltraUpgradeSourcesAndRegularMonthlyOffers() {
+        val ultra = setOf("g1.20tb.v2", "g1.ai.pro")
+        val pro = record(purchaseToken = "tok_pro")
+        val canceled = record(purchaseToken = "tok_off", isAutoRenewing = false)
+        val already = record(purchaseToken = "tok_ultra", products = listOf("g1.ai.pro"))
+        val pending = record(purchaseToken = "tok_pend", purchaseState = SubscriptionRecord.STATE_PENDING)
+        assertEquals(listOf(pro), SubscriptionPolicy.findUpgradeSources(listOf(pro, canceled, already, pending), ultra))
+
+        val monthly = OfferPhase(249_990_000L, "$249.99", "P1M", 0, OfferPhase.RECURRENCE_INFINITE)
+        assertTrue(SubscriptionPolicy.isRegularMonthlyPaid(listOf(monthly)))
+        assertFalse(SubscriptionPolicy.isRegularMonthlyPaid(listOf(monthly.copy(amountMicros = 0L))))
+        assertFalse(SubscriptionPolicy.isRegularMonthlyPaid(listOf(monthly.copy(billingPeriod = "P1Y"))))
+        assertFalse(SubscriptionPolicy.isRegularMonthlyPaid(listOf(monthly.copy(amountMicros = 0L, billingPeriod = "P1M"), monthly)))
+        assertFalse(SubscriptionPolicy.isRegularMonthlyPaid(emptyList()))
+    }
+
+    @Test
     fun acceptsOnlyAcknowledgedPurchasedGoogleOneSubscriptionsForReplacement() {
         assertTrue(SubscriptionPolicy.isReplaceable(record()))
         assertFalse(SubscriptionPolicy.isReplaceable(record(isAcknowledged = false)))

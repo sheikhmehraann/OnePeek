@@ -220,8 +220,10 @@ internal class BillingSession(activity: Activity) {
             text(activity, R.string.menu_stack_trials),
             text(activity, R.string.menu_sequential_stack),
             text(activity, R.string.menu_ultra_bundle),
+            text(activity, R.string.menu_pro_to_ultra),
             text(activity, R.string.menu_plan_a),
             text(activity, R.string.menu_custom_sku),
+            text(activity, R.string.menu_discovery_scan),
             text(activity, R.string.menu_account, accountSummary(activity)),
             text(activity, R.string.menu_subscriptions),
             text(activity, R.string.menu_payments_guide),
@@ -237,12 +239,14 @@ internal class BillingSession(activity: Activity) {
                     3 -> startTrialStackFlow()
                     4 -> startSequentialProStackFlow()
                     5 -> showUltraBundlePicker(activity)
-                    6 -> showPlanAMenu()
-                    7 -> showCustomSkuDialog(activity)
-                    8 -> showAccountPicker(activity, requestId, emptyList(), FilterMode.ALL, rescanOnSelect = false)
-                    9 -> queryActiveSubscriptions()
-                    10 -> showPaymentsGuide(activity)
-                    11 -> showDiagnostics()
+                    6 -> startProToUltraUpgrade()
+                    7 -> showPlanAMenu()
+                    8 -> showCustomSkuDialog(activity)
+                    9 -> showDiscoveryScanPicker(activity)
+                    10 -> showAccountPicker(activity, requestId, emptyList(), FilterMode.ALL, rescanOnSelect = false)
+                    11 -> queryActiveSubscriptions()
+                    12 -> showPaymentsGuide(activity)
+                    13 -> showDiagnostics()
                 }
             }
             .setNegativeButton(text(activity, R.string.action_close), null)
@@ -1123,6 +1127,123 @@ internal class BillingSession(activity: Activity) {
                     scanSkus(added, text(activity, R.string.scan_label_custom))
                 }
             }
+            .show()
+    }
+
+    private fun showDiscoveryScanPicker(activity: Activity) {
+        val known = SkuCatalog.allSkus()
+        val free = SkuDiscovery.candidates(SkuDiscovery.Family.FREE_TRIAL, known)
+        val intro = SkuDiscovery.candidates(SkuDiscovery.Family.INTRO_PRICE, known)
+        AlertDialog.Builder(activity)
+            .setTitle(text(activity, R.string.discovery_title))
+            .setItems(
+                arrayOf(
+                    text(activity, R.string.discovery_free, free.size),
+                    text(activity, R.string.discovery_intro, intro.size),
+                ),
+            ) { _, index ->
+                val skus = if (index == 0) free else intro
+                scanSkus(skus, text(activity, R.string.scan_label_discovery))
+            }
+            .setNegativeButton(text(activity, R.string.action_cancel), null)
+            .show()
+    }
+
+    private fun startProToUltraUpgrade() {
+        if (closed) return
+        val activity = activityRef.get() ?: return
+        if (activity.isFinishing || activity.isDestroyed) return
+        AccountHint.load(activity.applicationContext)
+        syncObservedAccount(activity)
+        AccountHint.setAutoInjectionSuppressed(false)
+        val currentId = startNewRequest()
+        toastShort(R.string.status_querying_subs)
+        val ultraProducts = TrialStackPolicy.ultraBundleProducts.map { it.second }
+        connectBilling(
+            activity = activity,
+            id = currentId,
+            onReady = { billing ->
+                queryGoogleOneRecords(billing, currentId) { ok, records ->
+                    if (!isCurrent(currentId)) return@queryGoogleOneRecords
+                    if (!ok) {
+                        showErrorDialog(currentId, text(activity, R.string.error_subs_failed, -1, "queryPurchasesAsync"))
+                        return@queryGoogleOneRecords
+                    }
+                    val sources = SubscriptionPolicy.findUpgradeSources(records, ultraProducts.toSet())
+                    if (sources.isEmpty()) {
+                        showErrorDialog(currentId, text(activity, R.string.upgrade_no_source))
+                        return@queryGoogleOneRecords
+                    }
+                    querySingleBatchProducts(billing, currentId, ultraProducts, "pro_to_ultra") { outcome ->
+                        val offers = ultraProducts.mapNotNull { sku ->
+                            val product = outcome.products.firstOrNull { it.productId == sku } ?: return@mapNotNull null
+                            product.subscriptionOfferDetails.orEmpty()
+                                .map { buildOfferEntry(product, it) }
+                                .firstOrNull { SubscriptionPolicy.isRegularMonthlyPaid(it.phases) }
+                        }
+                        onUi(currentId) { currentActivity ->
+                            if (offers.isEmpty()) {
+                                showErrorDialog(currentId, text(currentActivity, R.string.upgrade_no_offer))
+                                return@onUi
+                            }
+                            if (sources.size == 1) {
+                                showUpgradeTargets(currentActivity, currentId, sources.first(), offers)
+                            } else {
+                                AlertDialog.Builder(currentActivity)
+                                    .setTitle(text(currentActivity, R.string.replace_choose_title))
+                                    .setItems(sources.map(::formatRecordLabel).toTypedArray()) { _, index ->
+                                        if (isCurrent(currentId)) showUpgradeTargets(currentActivity, currentId, sources[index], offers)
+                                    }
+                                    .setNegativeButton(text(currentActivity, R.string.action_cancel), null)
+                                    .show()
+                            }
+                        }
+                    }
+                }
+            },
+            onConnectFailed = { code, message ->
+                showErrorDialog(currentId, text(activity, R.string.error_connect_failed, code, message))
+            },
+        )
+    }
+
+    private fun showUpgradeTargets(
+        activity: Activity,
+        id: Int,
+        source: SubscriptionRecord,
+        offers: List<OfferEntry>,
+    ) {
+        val labels = offers.map { "${it.product.productId} | ${it.phases[0].formattedPrice} / P1M" }.toTypedArray()
+        AlertDialog.Builder(activity)
+            .setTitle(text(activity, R.string.upgrade_title))
+            .setItems(labels) { _, index ->
+                if (!isCurrent(id)) return@setItems
+                val offer = offers[index]
+                AlertDialog.Builder(activity)
+                    .setTitle(text(activity, R.string.upgrade_title))
+                    .setMessage(
+                        text(
+                            activity,
+                            R.string.upgrade_confirm,
+                            accountSummary(activity),
+                            formatRecordLabel(source),
+                            offer.product.productId,
+                            offer.phases[0].formattedPrice,
+                        ),
+                    )
+                    .setNegativeButton(text(activity, R.string.action_cancel), null)
+                    .setPositiveButton(text(activity, R.string.action_checkout)) { _, _ ->
+                        if (!isCurrent(id)) return@setPositiveButton
+                        refreshAndLaunchCheckout(
+                            activity,
+                            id,
+                            offer,
+                            ReplacementRequest(source, BillingFlowParams.SubscriptionUpdateParams.ReplacementMode.CHARGE_FULL_PRICE),
+                        )
+                    }
+                    .show()
+            }
+            .setNegativeButton(text(activity, R.string.action_cancel), null)
             .show()
     }
 

@@ -48,6 +48,16 @@ internal object SubscriptionPolicy {
 
     fun findReplaceable(records: List<SubscriptionRecord>): List<SubscriptionRecord> = records.filter(::isReplaceable)
 
+    /** Pro -> Ultra upgrade sources: replaceable, auto-renewing, and not already on a target Ultra SKU. */
+    fun findUpgradeSources(records: List<SubscriptionRecord>, ultraProducts: Set<String>): List<SubscriptionRecord> = records.filter {
+        isReplaceable(it) && it.isAutoRenewing && it.products.none { product -> product in ultraProducts }
+    }
+
+    /** One paid recurring P1M phase, the only offer shape google-ai 1.5.0 accepts for the upgrade. */
+    fun isRegularMonthlyPaid(phases: List<OfferPhase>): Boolean = phases.size == 1 &&
+        phases[0].amountMicros > 0L &&
+        phases[0].billingPeriod.trim() == "P1M"
+
     fun hasConflictForNewPurchase(records: List<SubscriptionRecord>, targetProductId: String): Boolean = records.any {
         it.packageName == GOOGLE_ONE_PACKAGE &&
             (it.isPurchased || it.isPending) &&

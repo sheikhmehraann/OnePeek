@@ -88,6 +88,16 @@
     <string name="ultra_bundle_pick_title">Choose Paid Ultra Plan (Added Last)</string>
     <string name="ultra_bundle_trials_title">Bundle Pro $0 Trials + %1$s (%2$s)</string>
     <string name="action_ultra_only">Ultra Only</string>
+    <string name="menu_pro_to_ultra">Upgrade Existing Pro to Ultra (Paid)</string>
+    <string name="menu_discovery_scan">Discovery Scan (Generated SKUs)</string>
+    <string name="discovery_title">Discovery Scan</string>
+    <string name="discovery_free">Free-trial name patterns (%1$d SKUs)</string>
+    <string name="discovery_intro">Intro-price name patterns (%1$d SKUs)</string>
+    <string name="scan_label_discovery">Discovery Scan</string>
+    <string name="upgrade_title">Upgrade Pro to Ultra</string>
+    <string name="upgrade_no_source">No active, acknowledged, auto-renewing Google One subscription that can be upgraded was returned. Turn auto-renew back on in Play Subscriptions first.</string>
+    <string name="upgrade_no_offer">Google Play returned no regular 1-phase paid monthly (P1M) offer for g1.20tb.v2 or g1.ai.pro on this account.</string>
+    <string name="upgrade_confirm">PAID UPGRADE (CHARGE_FULL_PRICE, mode 5)\nAccount: %1$s\nCurrent plan: %2$s\nTarget: %3$s (%4$s / month)\n\nGoogle Play charges the full Ultra price today and credits remaining Pro time according to its own rules. No proration or extra days are guaranteed. Check the Next charge date on the Play sheet before tapping Subscribe; press Back if it is not what you expect.</string>
     <string name="ultra_bundle_empty">No regular 1-phase paid monthly Ultra offer was returned for %1$s on %2$s.\n\nEnsure Play Store is signed into an eligible account and country.</string>
     <string name="ultra_bundle_confirm">PAID CHECKOUT WARNING (NOT FREE)\nAccount: %1$s\nUltra plan (last item): %2$s (%3$s / %4$s)\nEstimated due today: %3$s (confirm actual total in Google Play)\n\nPro $0 free trials bundled before Ultra (%5$d):\n%6$s\n\nOpening Play checkout does not charge you until you manually tap Subscribe. Google Play decides final eligibility, total due today, and renewal dates.</string>
     <string name="ultra_bundle_no_trials">(None - Ultra paid monthly only)</string>
