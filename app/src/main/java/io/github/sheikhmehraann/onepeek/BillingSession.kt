@@ -36,6 +36,7 @@ import com.android.billingclient.api.QueryPurchasesParams
 import com.android.billingclient.api.UnfetchedProduct
 import java.lang.ref.WeakReference
 import java.text.SimpleDateFormat
+import java.time.LocalDate
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
@@ -157,6 +158,9 @@ internal class BillingSession(activity: Activity) {
             kind = kind,
         )
         val freeDays: Int = OfferPricing.freeIntroDays(phases)
+        val renewalMicros: Long = OfferRanking.renewalMicros(phases)
+        val firstChargeLabel: String? =
+            if (isFreeIntro) OfferRanking.firstChargeLabel(LocalDate.now(), phases) else null
         val discountPct: Int = OfferPricing.introDiscountPercent(phases)
         val currencyCode: String = OfferPricing.detectCurrency(phases)
         val rawMeta: RawOfferMeta = OfferPricing.parseRawOfferMeta(product.toString(), details.offerToken)
@@ -186,13 +190,15 @@ internal class BillingSession(activity: Activity) {
                 UltraTier.ULTRA_GENERIC -> "[ULTRA] "
                 UltraTier.NONE -> ""
             }
-            return prefix + ModuleResources.text(
+            val row = prefix + ModuleResources.text(
                 activity,
                 R.string.offer_row,
                 product.productId,
                 id,
                 priceSummary,
             )
+            val freeUntil = firstChargeLabel ?: return row
+            return row + " | " + ModuleResources.text(activity, R.string.offer_free_until, freeUntil)
         }
     }
 
@@ -841,6 +847,7 @@ internal class BillingSession(activity: Activity) {
         compareByDescending<OfferEntry> { it.kindRank }
             .thenByDescending { it.ultraRank }
             .thenByDescending { it.freeDays }
+            .thenBy { it.renewalMicros }
             .thenByDescending { it.discountPct }
             .thenBy { it.product.productId }
             .thenBy { it.details.offerId ?: it.details.basePlanId },
