@@ -386,5 +386,6 @@ internal object ModuleResources {
         R.string.action_filter to "Filter",
         R.string.action_account to "Account",
         R.string.action_diagnostics to "Diagnostics",
+        R.string.offer_free_until to "free until %1\$s",
     )
 }

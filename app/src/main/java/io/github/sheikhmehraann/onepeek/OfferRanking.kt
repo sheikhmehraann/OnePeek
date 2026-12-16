@@ -23,11 +23,9 @@ internal object OfferRanking {
     )
 
     /** First paid phase amount; MAX_VALUE keeps paid-only or renewal-less offers last. */
-    fun renewalMicros(phases: List<OfferPhase>): Long =
-        phases.firstOrNull { it.amountMicros > 0L }?.amountMicros ?: Long.MAX_VALUE
+    fun renewalMicros(phases: List<OfferPhase>): Long = phases.firstOrNull { it.amountMicros > 0L }?.amountMicros ?: Long.MAX_VALUE
 
-    fun renewalLabel(phases: List<OfferPhase>): String =
-        phases.firstOrNull { it.amountMicros > 0L }?.formattedPrice.orEmpty()
+    fun renewalLabel(phases: List<OfferPhase>): String = phases.firstOrNull { it.amountMicros > 0L }?.formattedPrice.orEmpty()
 
     /** Date of the first charge, summing the zero-price phases as calendar periods. */
     fun firstChargeDate(start: LocalDate, phases: List<OfferPhase>): LocalDate? {
@@ -54,16 +52,14 @@ internal object OfferRanking {
         return if (freePhases == 0) null else date
     }
 
-    fun firstChargeLabel(start: LocalDate, phases: List<OfferPhase>): String? =
-        firstChargeDate(start, phases)?.format(displayFormat)
+    fun firstChargeLabel(start: LocalDate, phases: List<OfferPhase>): String? = firstChargeDate(start, phases)?.format(displayFormat)
 
     /**
      * Longest free window first, then the cheaper renewal, then a stable
      * product/offer order so equal offers never shuffle between scans.
      */
-    fun freeOfferComparator(): Comparator<FreeOfferFacts> =
-        compareByDescending<FreeOfferFacts> { it.freeDays }
-            .thenBy { it.renewalMicros }
-            .thenBy { it.productId }
-            .thenBy { it.offerId }
+    fun freeOfferComparator(): Comparator<FreeOfferFacts> = compareByDescending<FreeOfferFacts> { it.freeDays }
+        .thenBy { it.renewalMicros }
+        .thenBy { it.productId }
+        .thenBy { it.offerId }
 }
