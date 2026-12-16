@@ -832,7 +832,6 @@ internal class BillingSession(activity: Activity) {
         try {
             val pendingParams = PendingPurchasesParams.newBuilder()
                 .enableOneTimeProducts()
-                .enablePrepaidPlans()
                 .build()
             val billingBuilder = BillingClient.newBuilder(activity.applicationContext)
                 .setListener(
@@ -2933,7 +2932,7 @@ internal class BillingSession(activity: Activity) {
                     hasInstallmentPlan = candidate.hasInstallmentPlan,
                 )
             },
-            MultiCartPolicy.Rules(minItems = 1, maxItems = 27, requireSameRecurringPeriod = true),
+            MultiCartPolicy.Rules(minItems = 1, maxItems = 35, requireSameRecurringPeriod = true),
         )
         if (cartIssue != null) {
             showErrorDialog(id, text(activity, R.string.multi_cart_invalid, cartIssue.name))
