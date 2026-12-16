@@ -182,22 +182,32 @@ class MultiCartPolicyTest {
         val probeScan = listOf(
             item("g1.2tb.ai.1month_eft.wb", offerId = "eft-1mo", firstPeriod = "P1M"),
             item("g1.2tb.ai.12months_eft.3", offerId = "eft-12months", firstPeriod = "P1Y"),
-            item("g1.2tb.ai.annual.1month_eft", offerId = "freetrial", firstPeriod = "P4W3D", recurringPeriod = "P1Y"),
+            item("g1.2tb.ai.subs_variant", offerId = "12months-eft", firstPeriod = "P1Y"),
+            item("g1.2tb.ai.subs_variant", offerId = "6months-eft-ss-2026", firstPeriod = "P6M"),
+            item("g1.2tb.ai.subs_variant", offerId = "6months-eft", firstPeriod = "P6M"),
+            item("g1.2tb.ai.subs_variant", offerId = "6months-eft-2", firstPeriod = "P6M"),
+            item("g1.2tb.ai.6months_eft", offerId = "eft-6months", firstPeriod = "P6M"),
             item("g1.play.2tb.ai", offerId = "eft-3mo", firstPeriod = "P3M"),
             item("g1.2tb.ai.1month_eft", offerId = "eft-1month", firstPeriod = "P1M"),
-            item("g1.2tb.ai.subs_variant", offerId = "12months-eft", firstPeriod = "P1Y"),
         )
         val probeOrder = MultiCartPolicy.orderForEligibilityProbe(probeScan)
         assertEquals(
             listOf(
-                "g1.2tb.ai.1month_eft",
-                "g1.2tb.ai.annual.1month_eft",
-                "g1.play.2tb.ai",
-                "g1.2tb.ai.subs_variant",
-                "g1.2tb.ai.12months_eft.3",
-                "g1.2tb.ai.1month_eft.wb",
+                "g1.2tb.ai.6months_eft:eft-6months",
+                "g1.2tb.ai.subs_variant:6months-eft",
+                "g1.2tb.ai.subs_variant:6months-eft-2",
+                "g1.2tb.ai.subs_variant:6months-eft-ss-2026",
+                "g1.2tb.ai.subs_variant:12months-eft",
+                "g1.play.2tb.ai:eft-3mo",
+                "g1.2tb.ai.1month_eft:eft-1month",
+                "g1.2tb.ai.12months_eft.3:eft-12months",
             ),
-            probeOrder.map { probeScan[it].productId },
+            probeOrder.map { "${probeScan[it].productId}:${probeScan[it].offerId}" },
+        )
+        val sixMonthPicker = MultiCartPolicy.selectPickerIndices(probeScan, onlySixMonthOffers = true)
+        assertEquals(
+            listOf("g1.2tb.ai.6months_eft:eft-6months", "g1.2tb.ai.subs_variant:6months-eft"),
+            sixMonthPicker.map { "${probeScan[it].productId}:${probeScan[it].offerId}" },
         )
     }
 }

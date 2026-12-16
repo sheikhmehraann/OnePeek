@@ -332,15 +332,19 @@
     <string name="action_isolate_cart">Isolate / Split</string>
     <string name="action_retry_without_bad">Remove Failed &amp; Retry (%1$d)</string>
     <string name="action_back_to_picker">Back to Picker</string>
-    <string name="stack_working_subset_title">Working Multi-SKU Subset Verified (%1$d)</string>
-    <string name="stack_working_subset_message">Account: %1$s\n\nGoogle Play accepted this %2$d-SKU Multi-SKU cart (you canceled the checkout sheet):\n%3$s\n\nAll %2$d SKUs are now marked [OK] in the picker so you can add more Google AI Pro trials or launch checkout.</string>
+    <string name="stack_working_subset_title">Did Play Show $0.00 FREE Today? (%1$d)</string>
+    <string name="stack_working_subset_message">Account: %1$s\n\nGoogle Play opened checkout for this %2$d-SKU cart and you backed out:\n%3$s\n\nIMPORTANT: If Play stripped the trial and showed a PAID price instead of $0.00 today, tap No, Paid [BAD]. Only tap Yes, $0 Free [OK] if today was actually $0.00.</string>
     <string name="stack_base_only_note">\n\nBase-plan only (no $0 trial phase returned on this account): %1$s</string>
     <string name="multi_sku_hub_probe_ai_pro">Find Working Google AI Pro Trials (1-by-1 Probe)</string>
     <string name="action_probe_one_by_one">Probe 1-by-1 (Find Working)</string>
     <string name="action_next_probe_sku">Next Trial (%1$d/%2$d)</string>
     <string name="action_stack_verified_ok">Checkout Working [OK] (%1$d)</string>
-    <string name="probe_step_ok_title">Working Trial Found (%1$d [OK])</string>
-    <string name="probe_step_ok_message">Google Play accepted %1$s (%2$s) and opened the $0 checkout sheet.\n\nWorking [OK] so far (%3$d):\n%4$s\n\nProgress: %5$d/%6$d probed. Tap Next Trial to find more working Google AI Pro trials, or checkout your verified [OK] trials.</string>
+    <string name="probe_step_ok_title">Did Play Show $0.00 FREE Today? (%1$d/%2$d)</string>
+    <string name="probe_step_ok_message">Google Play opened checkout for %1$s (%2$s).\n\nIMPORTANT: If Play stripped the free trial and showed a PAID price today, tap No, Paid [BAD]. Only mark [OK] if Play actually showed $0.00 due today.\n\nConfirmed $0 [OK] so far (%3$d):\n%4$s</string>
     <string name="probe_step_bad_title">Ineligible / Rejected (%1$d/%2$d)</string>
-    <string name="probe_step_bad_message">Google Play rejected %1$s (%2$s) with %3$s.\n\nMarked [BAD]. Working [OK] so far: %4$d.\n\nTap Next Trial to test the next Google AI Pro SKU.</string>
+    <string name="probe_step_bad_message">Google Play rejected %1$s (%2$s) with %3$s.\n\nMarked [BAD]. Confirmed $0 [OK] so far: %4$d.\n\nTap Next Trial to test the next Google AI Pro offer.</string>
+    <string name="multi_sku_hub_ai_pro_6m">Google AI Pro 6-Month Stack (6m SKUs + subs_variant 6m)</string>
+    <string name="action_confirm_free_ok">Yes, $0 Free [OK]</string>
+    <string name="action_mark_paid_bad">No, Paid [BAD]</string>
+    <string name="error_paid_offer_blocked">Blocked: Google Play returned a paid first phase (not $0 free trial) for %1$s. Trials-only mode will never launch paid offers.</string>
 </resources>

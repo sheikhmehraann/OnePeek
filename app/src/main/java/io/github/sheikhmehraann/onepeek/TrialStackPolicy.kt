@@ -241,33 +241,41 @@ internal object TrialStackPolicy {
     )
 
     /**
-     * Complete 22-SKU verified LIVE Google AI Pro free-trial probe list (18 P1M + 4 P1Y),
-     * ordered by real-world eligibility: standard 1m/annual/play first, core EFTs next,
-     * subs_variant & verified OEM (.2/.3/.4) after, and winback (.wb) last.
+     * Dedicated Google AI Pro 6-month free-trial pool (standalone 6m SKUs + subs_variant 6m offers):
+     * excludes 12m/15m/18m and winback (.wb) SKUs so 6-month offers are never shadowed by 12months-eft.
+     */
+    val liveAiPro6MonthSkus: List<String> = listOf(
+        "g1.2tb.ai.6months_eft",
+        "g1.2tb.ai.6months_eft.2",
+        "g1.2tb.ai.6months_eft.3",
+        "g1.2tb.ai.6months_eft.1",
+        "g1.2tb.ai.subs_variant",
+    )
+
+    /**
+     * Complete 18-SKU verified LIVE monthly (P1M) Google AI Pro free-trial probe list,
+     * ordered 6-month Google AI Pro trials first, then core 3m/4m/2m/12m/1m, then verified OEM (.2/.3/.4),
+     * excluding P1Y annual ($199/$499) SKUs and winback (.wb) from default clean-account probing.
      */
     val liveAiProAllProbeSkus: List<String> = listOf(
-        "g1.2tb.ai.1month_eft",
-        "g1.2tb.ai.annual.1month_eft",
-        "g1.10tb.annual.1month_eft",
-        "g1.play.2tb.ai",
-        "g1.2tb.ai.2months_eft",
-        "g1.2tb.ai.3months_eft",
-        "g1.2tb.ai.4months_eft",
         "g1.2tb.ai.6months_eft",
-        "g1.2tb.ai.12months_eft",
         "g1.2tb.ai.subs_variant",
+        "g1.2tb.ai.6months_eft.2",
+        "g1.2tb.ai.6months_eft.3",
+        "g1.2tb.ai.6months_eft.1",
+        "g1.play.2tb.ai",
+        "g1.2tb.ai.4months_eft",
+        "g1.2tb.ai.3months_eft",
+        "g1.2tb.ai.2months_eft",
+        "g1.2tb.ai.12months_eft",
+        "g1.2tb.ai.1month_eft",
         "g1.2tb.ai.12months_eft.3",
         "g1.2tb.ai.12months_eft.4",
         "g1.2tb.ai.12months_eft.2",
-        "g1.2tb.ai.6months_eft.2",
-        "g1.2tb.ai.6months_eft.3",
         "g1.2tb.ai.4months_eft.2",
         "g1.2tb.ai.3months_eft.2",
         "g1.2tb.ai.3months_eft.3",
         "g1.2tb.ai.2months_eft.2",
-        "g1.2tb.ai.1month_eft.wb",
-        "g1.2tb.ai.annual.1month_eft.wb",
-        "g1.10tb.annual.1month_eft.wb",
     )
 
     /** Verified LIVE annual (P1Y) Google AI Pro (5 TB & 10 TB) free-trial SKUs. */

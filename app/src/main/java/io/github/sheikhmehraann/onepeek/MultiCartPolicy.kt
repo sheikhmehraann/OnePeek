@@ -295,44 +295,37 @@ internal object MultiCartPolicy {
     }
 
     /**
-     * Builds a deduplicated 1-by-1 eligibility probe order across P1M and P1Y free-trial offers,
-     * placing highest-eligibility standard Google AI Pro trials first and winback (.wb) SKUs last.
+     * Builds a deduplicated 1-by-1 eligibility probe order across P1M free-trial offers,
+     * preserving distinct offerIds on the same product (so all three 6-month offers on
+     * g1.2tb.ai.subs_variant — 6months-eft, 6months-eft-2, 6months-eft-ss-2026 — are probed),
+     * placing 6-month Google AI Pro offers first and excluding winback (.wb) unless no others exist.
      */
     fun orderForEligibilityProbe(items: List<MultiCartItem>): List<Int> {
         val priorityIndex = TrialStackPolicy.liveAiProAllProbeSkus.withIndex().associate { (idx, sku) ->
             sku.lowercase() to idx
         }
-        val bestByProduct = LinkedHashMap<String, Int>()
+        val sixMonthOfferRank = mapOf(
+            "6months-eft" to 0,
+            "6months-eft-2" to 1,
+            "6months-eft-ss-2026" to 2,
+            "eft-6months" to 0,
+            "12months-eft" to 3,
+        )
+        val seenOfferKeys = LinkedHashMap<String, Int>()
         for (idx in items.indices) {
             val item = items[idx]
             if (item.productId.isBlank() || item.offerToken.isBlank()) continue
             if (item.phases.isEmpty() || !item.isFreeFirstPhase || item.hasInstallmentPlan) continue
             if (item.firstPhaseMonths <= 0.0) continue
-            val key = item.productId.lowercase()
-            val prevIdx = bestByProduct[key]
-            if (prevIdx == null) {
-                bestByProduct[key] = idx
-            } else {
-                val prev = items[prevIdx]
-                if (item.isOpenUnrestricted && !prev.isOpenUnrestricted) {
-                    bestByProduct[key] = idx
-                } else if (item.isOpenUnrestricted == prev.isOpenUnrestricted &&
-                    item.firstPhaseMonths > prev.firstPhaseMonths
-                ) {
-                    bestByProduct[key] = idx
-                }
-            }
+            if (isWinbackSku(item.productId)) continue
+            val key = "${item.productId.lowercase()}|${item.basePlanId.lowercase()}|${item.offerId.orEmpty().lowercase()}"
+            seenOfferKeys.putIfAbsent(key, idx)
         }
-        return bestByProduct.values.sortedWith(
+        return seenOfferKeys.values.sortedWith(
             compareBy<Int> { priorityIndex[items[it].productId.lowercase()] ?: Int.MAX_VALUE }
+                .thenBy { sixMonthOfferRank[items[it].offerId.orEmpty().lowercase()] ?: 10 }
                 .thenBy { if (items[it].isOpenUnrestricted) 0 else 1 }
-                .thenBy {
-                    when {
-                        isWinbackSku(items[it].productId) -> 2
-                        isHighConflictSku(items[it].productId) -> 1
-                        else -> 0
-                    }
-                }
+                .thenBy { if (isHighConflictSku(items[it].productId)) 1 else 0 }
                 .thenBy { items[it].firstPhaseMonths }
                 .thenBy { items[it].productId.lowercase() },
         )
@@ -389,6 +382,7 @@ internal object MultiCartPolicy {
         items: List<MultiCartItem>,
         includeRiskyLong: Boolean = false,
         targetRecurringPeriod: String? = null,
+        onlySixMonthOffers: Boolean = false,
     ): List<Int> {
         val eligible = items.indices.filter { idx ->
             val item = items[idx]
@@ -397,6 +391,7 @@ internal object MultiCartPolicy {
                 kotlin.math.abs(months - 18.0) < 0.01 ||
                 item.productId.equals(TrialStackPolicy.P15M_PRODUCT_ID, ignoreCase = true) ||
                 item.productId.equals(TrialStackPolicy.P18M_PRODUCT_ID, ignoreCase = true)
+            val matchesSixMonth = !onlySixMonthOffers || (months >= 5.5 && months <= 6.5)
             item.productId.isNotBlank() &&
                 item.offerToken.isNotBlank() &&
                 item.phases.isNotEmpty() &&
@@ -404,6 +399,7 @@ internal object MultiCartPolicy {
                 !item.hasInstallmentPlan &&
                 item.recurringPeriod.isNotEmpty() &&
                 months > 0.0 &&
+                matchesSixMonth &&
                 (includeRiskyLong || !risky)
         }
         if (eligible.isEmpty()) return emptyList()
@@ -436,6 +432,12 @@ internal object MultiCartPolicy {
                     bestByProduct[key] = idx
                 } else if (item.isOpenUnrestricted == prev.isOpenUnrestricted &&
                     item.firstPhaseMonths > prev.firstPhaseMonths
+                ) {
+                    bestByProduct[key] = idx
+                } else if (item.isOpenUnrestricted == prev.isOpenUnrestricted &&
+                    item.firstPhaseMonths == prev.firstPhaseMonths &&
+                    item.offerId.equals("6months-eft", ignoreCase = true) &&
+                    !prev.offerId.equals("6months-eft", ignoreCase = true)
                 ) {
                     bestByProduct[key] = idx
                 }
