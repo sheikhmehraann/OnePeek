@@ -7,6 +7,8 @@ import android.os.Bundle
 import android.util.Log
 import android.view.View
 import android.view.ViewGroup
+import android.widget.TextView
+import java.io.File
 import java.util.ArrayDeque
 
 internal object AccountHint {
@@ -20,8 +22,15 @@ internal object AccountHint {
     const val KEY_EXTRA_ACCOUNT_NAME = "extra.accountName"
     const val MODULE_BILLING_LIBRARY_VERSION = "9.1.0"
     const val MODE_PLAY_DEFAULT = "__play_default__"
-    private const val MAX_VIEW_SCAN_NODES = 250
+    private const val MAX_VIEW_SCAN_NODES = 2500
+    private const val MAX_PREFS_BYTES = 131_072L
     private val emailTokenRegex = Regex("[A-Za-z0-9._%+\\-]+@[A-Za-z0-9.\\-]+\\.[A-Za-z]{2,}")
+    private val intentAccountKeys = listOf("EXTRA_ACCOUNT_NAME", "account_name", "accountName", "authAccount")
+    private val ignoredPrefsNames = setOf("onepeek_account.xml", "onepeek_plan_a.xml")
+    private val prefsAccountAttrRegex = Regex(
+        """name="[^"]*(?:account|email|user|gaia)[^"]*"[^>]*>([^<]{3,160})<""",
+        RegexOption.IGNORE_CASE,
+    )
 
     @Volatile
     private var observed: String? = null
@@ -130,15 +139,89 @@ internal object AccountHint {
 
     fun detectFromActivity(activity: Activity): Boolean {
         val known = googleAccounts(activity)
-        val discView = findAccountDiscView(activity)
-        val matched = discView?.let { view ->
-            extractFromDiscHierarchy(view, known)
-        } ?: singleAccountFallback(known) ?: return false
+        val fromIntent = extractFromIntent(activity, known)
+        val fromDisc = if (fromIntent == null) {
+            findAccountDiscView(activity)?.let { view ->
+                extractFromDiscHierarchy(view, known)
+            }
+        } else {
+            null
+        }
+        val fromTree = if (fromIntent == null && fromDisc == null && known.isNotEmpty()) {
+            scanViewTreeForKnownAccount(activity, known)
+        } else {
+            null
+        }
+        val fromPrefs = if (fromIntent == null && fromDisc == null && fromTree == null && known.isNotEmpty()) {
+            scanHostSharedPrefsForKnownAccount(activity, known)
+        } else {
+            null
+        }
+        val matched = fromIntent ?: fromDisc ?: fromTree ?: fromPrefs ?: singleAccountFallback(known) ?: return false
         if (recordObserved(matched)) {
             Log.i(TAG, "Detected Google One UI account: ${mask(matched)}")
             return true
         }
         return false
+    }
+
+    private fun extractFromIntent(activity: Activity, knownAccounts: Collection<String>): String? {
+        val extras = runCatching { activity.intent?.extras }.getOrNull() ?: return null
+        for (key in intentAccountKeys) {
+            val raw = runCatching { extras.getString(key) }.getOrNull() ?: continue
+            extractKnownAccount(raw, knownAccounts)?.let { return it }
+        }
+        return null
+    }
+
+    private fun scanViewTreeForKnownAccount(activity: Activity, knownAccounts: Collection<String>): String? {
+        val root = runCatching { activity.window?.decorView }.getOrNull() ?: return null
+        val queue = ArrayDeque<View>()
+        queue.add(root)
+        var visited = 0
+        while (queue.isNotEmpty() && visited < MAX_VIEW_SCAN_NODES) {
+            val view = queue.removeFirst()
+            visited += 1
+            extractKnownAccount(view.contentDescription, knownAccounts)?.let { return it }
+            if (view is TextView) {
+                extractKnownAccount(view.text, knownAccounts)?.let { return it }
+            }
+            if (view is ViewGroup) {
+                for (i in 0 until view.childCount) {
+                    val child = view.getChildAt(i)
+                    if (child != null) queue.addLast(child)
+                }
+            }
+        }
+        return null
+    }
+
+    private fun scanHostSharedPrefsForKnownAccount(context: Context, knownAccounts: Collection<String>): String? {
+        val dataDir = runCatching { context.applicationContext.applicationInfo.dataDir }.getOrNull() ?: return null
+        val prefsDir = File(dataDir, "shared_prefs")
+        if (!prefsDir.isDirectory) return null
+        val files = runCatching {
+            prefsDir.listFiles { file ->
+                file.isFile &&
+                    file.name.endsWith(".xml") &&
+                    file.name !in ignoredPrefsNames &&
+                    file.length() in 1L..MAX_PREFS_BYTES
+            }?.sortedByDescending { it.lastModified() }
+        }.getOrNull().orEmpty()
+        for (file in files.take(20)) {
+            val xml = runCatching { file.readText(Charsets.UTF_8) }.getOrNull() ?: continue
+            extractAccountFromPrefsXml(xml, knownAccounts)?.let { return it }
+        }
+        return null
+    }
+
+    internal fun extractAccountFromPrefsXml(xml: String?, knownAccounts: Collection<String>): String? {
+        if (xml.isNullOrBlank() || knownAccounts.isEmpty()) return null
+        for (match in prefsAccountAttrRegex.findAll(xml)) {
+            val value = match.groupValues.getOrNull(1) ?: continue
+            extractKnownAccount(value, knownAccounts)?.let { return it }
+        }
+        return null
     }
 
     internal fun singleAccountFallback(knownAccounts: Collection<String>): String? {

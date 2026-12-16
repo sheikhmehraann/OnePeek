@@ -408,5 +408,9 @@ internal object ModuleResources {
         R.string.seq_step_failure_message to "Account: %1\$s\nPlay country: %2\$s\nStep %3\$d/%4\$d: %5\$s (%6\$s)\nMode: %7\$s\n\nGoogle Play returned %8\$s.\n\nTry the next offer in the queue, switch replacement mode, or verify your active subscription token.",
         R.string.seq_queue_title to "Sequential Stack Queue (%1\$d steps)",
         R.string.seq_queue_empty to "No eligible free-trial offers were returned for %1\$s on %2\$s.\n\nRun India Trials & Winback for paid intro promos (e.g. g1.2tb.ai.12months_ip_75p) or switch account.",
+        R.string.account_auto_unpinned_multi to "Auto (unpinned — pick Account!)",
+        R.string.error_offer_unavailable_detail to "This offer is no longer available on this account (%1\$s). Try OEM EFT pools, Winback / Intro Promos (e.g. g1.2tb.ai.12months_ip_75p), or switch account.",
+        R.string.action_oem_pools to "OEM EFT Pools",
+        R.string.checkout_ineligible_hint to "\n\nWhy Play blocked this:\n- New-user EFTs fail with \"user not eligible\" / \"item not available\" if this account ever had a Google One trial or sub.\n- Multi-account devices with accountName=none may bill the wrong Play Store account — tap Account to pin a fresh account.\n- For old accounts, tap OEM EFT Pools (independent .1..30 counters) or India Trials & Winback (12months_ip_75p / .wb).",
     )
 }

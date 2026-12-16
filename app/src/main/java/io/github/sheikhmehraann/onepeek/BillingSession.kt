@@ -832,6 +832,7 @@ internal class BillingSession(activity: Activity) {
         try {
             val pendingParams = PendingPurchasesParams.newBuilder()
                 .enableOneTimeProducts()
+                .enablePrepaidPlans()
                 .build()
             val billingBuilder = BillingClient.newBuilder(activity.applicationContext)
                 .setListener(
@@ -1385,7 +1386,11 @@ internal class BillingSession(activity: Activity) {
         }
         AccountHint.selectedAccount?.let { return it }
         val observed = AccountHint.observedAccount
-            ?: return text(activity, R.string.account_auto_pending_short)
+            ?: return if (AccountHint.googleAccounts(activity).size > 1) {
+                text(activity, R.string.account_auto_unpinned_multi)
+            } else {
+                text(activity, R.string.account_auto_pending_short)
+            }
         return text(activity, R.string.account_auto_short, observed)
     }
 
@@ -1977,7 +1982,12 @@ internal class BillingSession(activity: Activity) {
                             it.basePlanId == offer.details.basePlanId && it.offerId == offer.details.offerId
                         }
                         if (freshProduct == null || freshOffer == null) {
-                            showErrorDialog(id, text(activity, R.string.error_offer_unavailable))
+                            pendingSequentialStack = null
+                            val unfetchedCode = queryResult.unfetchedProductList
+                                .firstOrNull { it.productId == offer.product.productId }
+                                ?.statusCode
+                            val reason = unfetchedCode?.let(::unfetchedStatusLabel) ?: "OFFER_GONE"
+                            showErrorDialog(id, text(activity, R.string.error_offer_unavailable_detail, reason))
                             return@post
                         }
                         val freshEntry = buildOfferEntry(freshProduct, freshOffer)
@@ -1991,6 +2001,7 @@ internal class BillingSession(activity: Activity) {
                                 newFirst.currencyCode.equals(oldFirst.currencyCode, ignoreCase = true) &&
                                 newFirst.billingPeriod.equals(oldFirst.billingPeriod, ignoreCase = true)
                             if (!unchanged) {
+                                pendingSequentialStack = null
                                 showErrorDialog(id, text(activity, R.string.upgrade_price_changed))
                                 return@post
                             }
@@ -4699,28 +4710,41 @@ internal class BillingSession(activity: Activity) {
             if (detail.isNotBlank()) append(" ($detail)")
             append(" | accountName=$injectedHint")
         }
+        val isEligibilityBlock = responseCode == BillingClient.BillingResponseCode.BILLING_UNAVAILABLE ||
+            responseCode == BillingClient.BillingResponseCode.ITEM_UNAVAILABLE ||
+            responseCode == BillingClient.BillingResponseCode.ITEM_ALREADY_OWNED ||
+            "user_ineligible" in detail.lowercase()
         onUi(id) { activity ->
+            val baseMessage = text(
+                activity,
+                R.string.checkout_single_failure_message,
+                sku,
+                accountSummary(activity),
+                billingCountryLabel(),
+                detailLine,
+            )
+            val fullMessage = if (isEligibilityBlock) {
+                baseMessage + text(activity, R.string.checkout_ineligible_hint)
+            } else {
+                baseMessage
+            }
             AlertDialog.Builder(activity)
                 .setTitle(text(activity, R.string.stack_failure_title, codeLabel))
-                .setMessage(
-                    text(
-                        activity,
-                        R.string.checkout_single_failure_message,
-                        sku,
-                        accountSummary(activity),
-                        billingCountryLabel(),
-                        detailLine,
-                    ),
-                )
+                .setMessage(fullMessage)
                 .setPositiveButton(text(activity, R.string.action_india_scan)) { _, _ ->
                     if (isCurrent(id)) scanSkus(SkuCatalog.indiaScanSkus(), text(activity, R.string.scan_label_india), FilterMode.TRIALS_AND_PROMOS)
                 }
-                .setNeutralButton(text(activity, R.string.action_account)) { _, _ ->
+                .setNeutralButton(text(activity, R.string.action_oem_pools)) { _, _ ->
+                    if (isCurrent(id)) {
+                        val oemSkus = SkuDiscovery.candidates(SkuDiscovery.Family.AI_PRO_OEM_POOLS, SkuCatalog.allSkus())
+                        scanSkus(oemSkus, text(activity, R.string.scan_label_discovery), FilterMode.TRIALS_AND_PROMOS)
+                    }
+                }
+                .setNegativeButton(text(activity, R.string.action_account)) { _, _ ->
                     if (isCurrent(id)) {
                         showAccountPicker(activity, id, emptyList(), FilterMode.ALL, rescanOnSelect = false)
                     }
                 }
-                .setNegativeButton(text(activity, R.string.action_close), null)
                 .show()
         }
     }

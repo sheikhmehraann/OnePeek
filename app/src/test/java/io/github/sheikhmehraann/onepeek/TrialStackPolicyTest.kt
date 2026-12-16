@@ -422,5 +422,8 @@ class TrialStackPolicyTest {
         )
         val aiProOnly = TrialStackPolicy.selectSequentialQueue(scan, preferredFamily = TrialTierFamily.AI_PRO)
         assertFalse(aiProOnly.any { it.productId == "g1.play.helium" })
+        assertTrue(TrialStackPolicy.isRestrictedOfferMetadata(candidate("g1.2tb.ai.subs_variant", "P6M", offerId = "6months-eft-flipkart")))
+        assertTrue(TrialStackPolicy.isRestrictedOfferMetadata(candidate("g1.2tb.ai.subs_variant", "P6M", offerId = "6months-eft", offerTags = listOf("paytm-promo"))))
+        assertFalse(TrialStackPolicy.isRestrictedOfferMetadata(candidate("g1.2tb.ai.subs_variant", "P1Y", offerId = "12months-eft")))
     }
 }

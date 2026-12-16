@@ -125,4 +125,18 @@ class AccountHintTest {
         )
         assertNull(AccountHint.singleAccountFallback(listOf("first@gmail.com", "second@gmail.com")))
     }
+
+    @Test
+    fun extractsKnownGoogleAccountFromHostSharedPrefsXml() {
+        val known = listOf("first@gmail.com", "active.india@gmail.com")
+        val xml = """
+            <?xml version='1.0' encoding='utf-8' standalone='yes' ?>
+            <map>
+                <string name="other_key">not-an-account</string>
+                <string name="selected_account_name">Active.India@gmail.com</string>
+            </map>
+        """.trimIndent()
+        assertEquals("active.india@gmail.com", AccountHint.extractAccountFromPrefsXml(xml, known))
+        assertNull(AccountHint.extractAccountFromPrefsXml("<map><string name=\"account_name\">unknown@example.com</string></map>", known))
+    }
 }
