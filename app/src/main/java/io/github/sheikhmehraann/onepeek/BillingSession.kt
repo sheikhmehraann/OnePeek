@@ -4625,11 +4625,8 @@ internal class BillingSession(activity: Activity) {
             HookDiagnostics.recordLastCheckout("$sku: code=$responseCode$subSuffix$msgSuffix")
             when {
                 failedStack != null -> showTrialStackFailureDialog(id, responseCode, detail, failedStack)
-
                 failedCart != null -> showMultiCartFailureDialog(id, responseCode, detail, failedCart)
-
                 failedSeq != null -> showSequentialStepFailureDialog(id, responseCode, detail, failedSeq)
-
                 responseCode != BillingClient.BillingResponseCode.USER_CANCELED -> showSingleCheckoutFailureDialog(id, sku, responseCode, detail)
             }
             return

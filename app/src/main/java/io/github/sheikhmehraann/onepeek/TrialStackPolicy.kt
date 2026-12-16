@@ -544,8 +544,11 @@ internal object TrialStackPolicy {
 
     fun sequentialSkusForMode(mode: SequentialMode): List<String> = when (mode) {
         SequentialMode.INDIA_AI_PRO_ALL -> extendedProCandidateSkus
+
         SequentialMode.INDIA_ALL_TIERS -> extendedAllTierCandidateSkus
+
         SequentialMode.SUBS_VARIANT_ONLY -> listOf(SUBS_VARIANT_PRODUCT_ID)
+
         SequentialMode.HELIUM_ALL -> listOf(
             HELIUM_PRODUCT_ID,
             "g1.play.helium.student",
@@ -556,6 +559,7 @@ internal object TrialStackPolicy {
             "g1.helium.1month_eft",
             "g1.helium.1month_eft.wb",
         )
+
         SequentialMode.STORAGE_2TB_ALL -> listOf(
             STORAGE_2TB_VARIANT_PRODUCT_ID,
             "g1.2tb.1year_eft",
