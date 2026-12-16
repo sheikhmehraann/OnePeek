@@ -242,7 +242,7 @@ internal class BillingSession(activity: Activity) {
             .setItems(entries) { _, index ->
                 when (index) {
                     0 -> scanSkus(quickSkus, text(activity, R.string.scan_label_quick))
-                    1 -> scanSkus(indiaSkus, text(activity, R.string.scan_label_india))
+                    1 -> scanSkus(indiaSkus, text(activity, R.string.scan_label_india), FilterMode.TRIALS_AND_PROMOS)
                     2 -> scanSkus(ultraSkus, text(activity, R.string.scan_label_ultra))
                     3 -> scanSkus(allSkus, text(activity, R.string.scan_label_full))
                     4 -> startTrialStackFlow()
@@ -302,7 +302,11 @@ internal class BillingSession(activity: Activity) {
         ?: HookDiagnostics.currentBillingCountry()
         ?: "Unknown"
 
-    private fun scanSkus(skus: List<String>, label: String) {
+    private fun scanSkus(
+        skus: List<String>,
+        label: String,
+        preferredFilter: FilterMode? = null,
+    ) {
         if (closed) return
         val activity = activityRef.get() ?: return
         AccountHint.load(activity.applicationContext)
@@ -328,7 +332,7 @@ internal class BillingSession(activity: Activity) {
             activity = activity,
             id = currentId,
             onReady = { billing ->
-                runPacedScan(billing, currentId, label, skus.distinct().size, batches)
+                runPacedScan(billing, currentId, label, skus.distinct().size, batches, preferredFilter)
             },
             onConnectFailed = { code, message ->
                 val stats = ScanStats(
@@ -352,6 +356,7 @@ internal class BillingSession(activity: Activity) {
         label: String,
         requestedSkus: Int,
         batches: List<List<String>>,
+        preferredFilter: FilterMode? = null,
     ) {
         var billing = initialBilling
         val attempts = IntArray(batches.size)
@@ -423,7 +428,10 @@ internal class BillingSession(activity: Activity) {
                     } else if (canceled) {
                         toastShort(R.string.status_scan_stopped)
                     }
-                    showOfferList(activity, id, snapshot, defaultFilterMode(snapshot))
+                    val initialMode = preferredFilter
+                        ?.takeIf { filterOffers(snapshot, it).isNotEmpty() }
+                        ?: defaultFilterMode(snapshot)
+                    showOfferList(activity, id, snapshot, initialMode)
                 } else if (stats.okBatches == 0 && stats.lastErrorCode != null && !canceled) {
                     val errorMsg = if (stats.lastErrorCode == BatchPolicy.CODE_SERVICE_TIMEOUT) {
                         text(activity, R.string.error_query_timeout)
@@ -1162,6 +1170,7 @@ internal class BillingSession(activity: Activity) {
 
     private fun showDiscoveryScanPicker(activity: Activity) {
         val known = SkuCatalog.allSkus()
+        val aiProHunt = SkuDiscovery.candidates(SkuDiscovery.Family.AI_PRO_DEEP_HUNT, known)
         val sweep = SkuDiscovery.candidates(SkuDiscovery.Family.ARCHIVE_SWEEP, known)
         val ultraMatrix = SkuDiscovery.candidates(SkuDiscovery.Family.ULTRA_PROMO_MATRIX, known)
         val free = SkuDiscovery.candidates(SkuDiscovery.Family.FREE_TRIAL, known)
@@ -1170,6 +1179,7 @@ internal class BillingSession(activity: Activity) {
             .setTitle(text(activity, R.string.discovery_title))
             .setItems(
                 arrayOf(
+                    text(activity, R.string.discovery_ai_pro_hunt, aiProHunt.size),
                     text(activity, R.string.discovery_archive_sweep, sweep.size),
                     text(activity, R.string.discovery_ultra_matrix, ultraMatrix.size),
                     text(activity, R.string.discovery_free, free.size),
@@ -1177,12 +1187,13 @@ internal class BillingSession(activity: Activity) {
                 ),
             ) { _, index ->
                 val skus = when (index) {
-                    0 -> sweep
-                    1 -> ultraMatrix
-                    2 -> free
+                    0 -> aiProHunt
+                    1 -> sweep
+                    2 -> ultraMatrix
+                    3 -> free
                     else -> intro
                 }
-                scanSkus(skus, text(activity, R.string.scan_label_discovery))
+                scanSkus(skus, text(activity, R.string.scan_label_discovery), FilterMode.TRIALS_AND_PROMOS)
             }
             .setNegativeButton(text(activity, R.string.action_cancel), null)
             .show()
@@ -2782,7 +2793,7 @@ internal class BillingSession(activity: Activity) {
                 .setTitle(text(activity, R.string.seq_stack_title))
                 .setMessage(emptyMessage)
                 .setPositiveButton(text(activity, R.string.action_india_scan)) { _, _ ->
-                    if (isCurrent(id)) scanSkus(SkuCatalog.indiaScanSkus(), text(activity, R.string.scan_label_india))
+                    if (isCurrent(id)) scanSkus(SkuCatalog.indiaScanSkus(), text(activity, R.string.scan_label_india), FilterMode.TRIALS_AND_PROMOS)
                 }
                 .setNeutralButton(text(activity, R.string.action_account)) { _, _ ->
                     if (isCurrent(id)) {
@@ -3876,7 +3887,7 @@ internal class BillingSession(activity: Activity) {
                     ),
                 )
                 .setPositiveButton(text(activity, R.string.action_india_scan)) { _, _ ->
-                    if (isCurrent(id)) scanSkus(SkuCatalog.indiaScanSkus(), text(activity, R.string.scan_label_india))
+                    if (isCurrent(id)) scanSkus(SkuCatalog.indiaScanSkus(), text(activity, R.string.scan_label_india), FilterMode.TRIALS_AND_PROMOS)
                 }
                 .setNeutralButton(text(activity, R.string.action_account)) { _, _ ->
                     if (isCurrent(id)) {

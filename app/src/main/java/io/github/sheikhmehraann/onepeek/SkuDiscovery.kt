@@ -5,7 +5,20 @@ package io.github.sheikhmehraann.onepeek
  * Names are guesses built from observed naming patterns; Play decides which exist.
  */
 internal object SkuDiscovery {
-    enum class Family { ARCHIVE_SWEEP, ULTRA_PROMO_MATRIX, FREE_TRIAL, INTRO_PRICE }
+    enum class Family { AI_PRO_DEEP_HUNT, ARCHIVE_SWEEP, ULTRA_PROMO_MATRIX, FREE_TRIAL, INTRO_PRICE }
+
+    private val aiProHuntBases = listOf(
+        "g1.2tb.ai",
+        "g1.2tb.ai.annual",
+        "g1.5tb.ai",
+        "g1.ai.2tb",
+        "g1.play.2tb.ai",
+        "g1.helium",
+        "g1.helium.annual",
+        "g1.play.helium",
+    )
+    private val aiProHuntPeriods = listOf("1month", "2months", "3months", "4months", "6months", "9months", "12months")
+    private val aiProHuntDiscounts = listOf(95, 90, 85, 80, 75, 70, 60, 50)
 
     private val sweepSizes = listOf("30gb", "100gb", "200gb", "2tb", "5tb", "10tb", "20tb", "30tb", "helium")
     private val sweepSuffixes = listOf(
@@ -98,6 +111,24 @@ internal object SkuDiscovery {
         }
     }
 
+    private fun aiProDeepHunt() = sequence {
+        for (base in aiProHuntBases) {
+            for (period in aiProHuntPeriods) {
+                for (pct in aiProHuntDiscounts) {
+                    val root = "$base.${period}_ip_${pct}p"
+                    yield(root)
+                    yield("$root.acq")
+                    yield("$root.wb")
+                }
+                val eft = "$base.${period}_eft"
+                yield(eft)
+                yield("$eft.acq")
+                yield("$eft.wb")
+                for (n in 1..5) yield("$eft.$n")
+            }
+        }
+    }
+
     private fun archiveSweep() = sequence {
         for (size in sweepSizes) {
             for (suffix in sweepSuffixes) yield("g1.$size$suffix")
@@ -120,6 +151,7 @@ internal object SkuDiscovery {
     fun candidates(family: Family, known: Collection<String>): List<String> {
         val knownSet = known.toHashSet()
         val generated = when (family) {
+            Family.AI_PRO_DEEP_HUNT -> aiProDeepHunt()
             Family.ARCHIVE_SWEEP -> archiveSweep()
             Family.ULTRA_PROMO_MATRIX -> ultraPromoMatrix()
             Family.FREE_TRIAL -> priorityFree() + free()

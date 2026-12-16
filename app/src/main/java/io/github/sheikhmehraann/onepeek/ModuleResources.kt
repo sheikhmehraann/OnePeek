@@ -208,6 +208,7 @@ internal object ModuleResources {
         R.string.seq_stack_target_empty to "No $0 free-trial offers were returned on %1\$s for %2\$s.\n\nTry India Trials & Winback Scan (unrestricted trials, Helium, and winback offers), or switch to a clean Google account.",
         R.string.seq_stack_confirm_new_target to "Account: %1\$s\nMode: Step 1 New Single-SKU Checkout\nSKU: %2\$s (%3\$s | %4\$s)\n\nLaunches a standard single-item checkout (safe for India/Korea). Confirm $0.00 today in Google Play and keep auto-renew ON if you plan to stack more offers next.",
         R.string.seq_stack_confirm_upgrade_target to "Account: %1\$s\nMode: Upgrade Stack (CHARGE_FULL_PRICE=5)\nExisting plan: %2\$s\nNext offer: %3\$s (%4\$s | %5\$s)%6\$s\n\nLaunches a single-item Play Billing upgrade that extends your existing subscription when eligible. Verify $0.00 today and the extended renewal date in Google Play before confirming.",
+        R.string.discovery_ai_pro_hunt to "AI Pro & Helium Deep Hunt (%1\$d SKUs)",
         R.string.discovery_archive_sweep to "MaiHoku Archive Sweep (%1\$d SKUs)",
         R.string.discovery_ultra_matrix to "Ultra 3-Month Promo Matrix (%1\$d SKUs)",
         R.string.upgrade_price_changed to "Google Play returned a different price or currency when refreshing this Ultra offer. Re-scan and review the updated quote before opening paid checkout.",
