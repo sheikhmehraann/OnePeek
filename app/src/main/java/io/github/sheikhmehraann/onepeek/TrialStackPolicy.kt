@@ -85,13 +85,14 @@ internal object TrialStackPolicy {
         "20 TB (g1.20tb.v2)" to ULTRA_20TB_PRODUCT_ID,
     )
     enum class SequentialMode {
+        INDIA_SAME_SKU_CHAINS,
+        SUBS_VARIANT_ONLY,
+        STORAGE_2TB_ALL,
+        HELIUM_ALL,
         INDIA_UNRESTRICTED,
+        INDIA_ADDONS,
         INDIA_AI_PRO_ALL,
         INDIA_ALL_TIERS,
-        INDIA_ADDONS,
-        SUBS_VARIANT_ONLY,
-        HELIUM_ALL,
-        STORAGE_2TB_ALL,
     }
 
     val sequentialTargetProducts: List<Pair<String, String>> = listOf(
@@ -100,13 +101,14 @@ internal object TrialStackPolicy {
         "Storage 2 TB (g1.2tb.subs_variant)" to STORAGE_2TB_VARIANT_PRODUCT_ID,
     )
     val sequentialTargetModes: List<Pair<String, SequentialMode>> = listOf(
-        "IN / India Open Free Trials First (Unrestricted + Add-ons)" to SequentialMode.INDIA_UNRESTRICTED,
+        "IN / India Same-SKU Stackable Chains (Verified)" to SequentialMode.INDIA_SAME_SKU_CHAINS,
+        "AI Pro 2 TB (g1.2tb.ai.subs_variant 4-step chain)" to SequentialMode.SUBS_VARIANT_ONLY,
+        "Storage / AI Plus 2 TB (g1.2tb.subs_variant 2-step + 2tb)" to SequentialMode.STORAGE_2TB_ALL,
+        "AI Plus 400 GB / Helium (g1.play.helium 4-step chain)" to SequentialMode.HELIUM_ALL,
+        "IN / India Open 1-Shot Trials + Add-ons (Clean Account)" to SequentialMode.INDIA_UNRESTRICTED,
+        "IN / India Free Trials: Add-ons (YouTube, Workspace, Home, Pass)" to SequentialMode.INDIA_ADDONS,
         "IN / India Free Trials: All AI Pro (1-by-1)" to SequentialMode.INDIA_AI_PRO_ALL,
         "IN / India Free Trials: All Tiers + Add-ons" to SequentialMode.INDIA_ALL_TIERS,
-        "IN / India Free Trials: Add-ons (YouTube, Workspace, Home, Pass)" to SequentialMode.INDIA_ADDONS,
-        "AI Pro 2 TB (g1.2tb.ai.subs_variant 4-step chain)" to SequentialMode.SUBS_VARIANT_ONLY,
-        "AI Plus 400 GB / Helium (g1.play.helium + student)" to SequentialMode.HELIUM_ALL,
-        "Storage 2 TB (g1.2tb.subs_variant + 2tb EFTs)" to SequentialMode.STORAGE_2TB_ALL,
     )
     val sequentialOfferOrder: List<String> = listOf(
         "12months-eft",
@@ -583,6 +585,8 @@ internal object TrialStackPolicy {
     }
 
     fun sequentialSkusForMode(mode: SequentialMode): List<String> = when (mode) {
+        SequentialMode.INDIA_SAME_SKU_CHAINS -> SkuCatalog.indiaVerifiedTrialSkus
+
         SequentialMode.INDIA_UNRESTRICTED -> SkuCatalog.indiaVerifiedTrialSkus
 
         SequentialMode.INDIA_AI_PRO_ALL -> extendedProCandidateSkus
@@ -631,6 +635,65 @@ internal object TrialStackPolicy {
     }
 
     /**
+     * Verified same-SKU sequential chain offers (including `6months-eft-ss-2026` on
+     * `g1.2tb.ai.subs_variant`) that stack via mode=5 on the same productId.
+     */
+    fun isKnownSequentialChainOffer(candidate: TrialStackCandidate): Boolean {
+        val offer = candidate.offerId.orEmpty().lowercase()
+        if (offer.isEmpty()) return false
+        return when (candidate.productId.lowercase()) {
+            SUBS_VARIANT_PRODUCT_ID -> offer in sequentialOfferOrder
+            HELIUM_PRODUCT_ID -> offer in heliumSequentialOfferOrder
+            STORAGE_2TB_VARIANT_PRODUCT_ID -> offer in storage2tbSequentialOfferOrder
+            else -> false
+        }
+    }
+
+    fun sequentialStepKey(candidate: TrialStackCandidate): String {
+        val product = candidate.productId.lowercase()
+        val offer = candidate.offerId.orEmpty().lowercase()
+        return "$product|${candidate.basePlanId}|$offer"
+    }
+
+    /**
+     * Picks the next valid sequential step after [afterIndex]:
+     * when [activeProductIds] is non-empty, only advances to another uncompleted offer of the
+     * SAME active productId (real mode=5 stacking) or a standalone ADDON, never blindly jumping
+     * to a different base SKU that Play rejects with "item not available".
+     */
+    fun nextSequentialStepIndex(
+        queue: List<TrialStackCandidate>,
+        activeProductIds: Set<String>,
+        completedKeys: Set<String>,
+        failedKeys: Set<String>,
+        afterIndex: Int = -1,
+    ): Int {
+        if (queue.isEmpty()) return -1
+        val activeLower = activeProductIds.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
+        val orderedIndices = ((afterIndex + 1) until queue.size) + (0..afterIndex.coerceAtMost(queue.lastIndex))
+        if (activeLower.isNotEmpty()) {
+            for (idx in orderedIndices) {
+                val item = queue[idx]
+                val key = sequentialStepKey(item)
+                if (key in completedKeys || key in failedKeys) continue
+                if (item.productId.lowercase() in activeLower) return idx
+            }
+            for (idx in orderedIndices) {
+                val item = queue[idx]
+                val key = sequentialStepKey(item)
+                if (key in completedKeys || key in failedKeys) continue
+                if (tierFamilyOf(item.productId) == TrialTierFamily.ADDON) return idx
+            }
+            return -1
+        }
+        for (idx in (afterIndex + 1) until queue.size) {
+            val key = sequentialStepKey(queue[idx])
+            if (key !in completedKeys && key !in failedKeys) return idx
+        }
+        return -1
+    }
+
+    /**
      * Jumps past remaining offers of the same rejected productId to the next distinct SKU
      * in a sequential queue, falling back to the immediate next index if all remaining share the SKU.
      */
@@ -645,10 +708,10 @@ internal object TrialStackPolicy {
 
     /**
      * Builds an ordered 1-by-1 Sequential Stack Queue for regions where Google Play blocks
-     * multi-line subscription carts (IN/INR, KR/KRW): keeps ALL distinct free-trial offerIds
-     * per product plus distinct trial SKUs, excludes OEM/partner-restricted offers (e.g. ss-2026)
-     * by default unless only restricted offers exist, and optionally puts open unrestricted
-     * India freetrial offers first.
+     * multi-line subscription carts (IN/INR, KR/KRW): keeps offers of the same productId
+     * contiguous (required for Play mode=5 same-SKU stacking), preserves verified chain offers
+     * (including 6months-eft-ss-2026 on g1.2tb.ai.subs_variant), pins active subscription SKUs
+     * to the top when present, and optionally restricts base SKUs to multi-offer stackable chains.
      */
     fun selectSequentialQueue(
         candidates: List<TrialStackCandidate>,
@@ -656,6 +719,8 @@ internal object TrialStackPolicy {
         preferredFamily: TrialTierFamily? = null,
         excludeRestricted: Boolean = true,
         preferUnrestrictedFirst: Boolean = false,
+        activeProductIds: Set<String> = emptySet(),
+        stackableChainsOnly: Boolean = false,
     ): List<TrialStackCandidate> {
         val eligible = candidates.mapNotNull { candidate ->
             if (candidate.productId.isBlank() || candidate.offerToken.isBlank()) return@mapNotNull null
@@ -673,34 +738,62 @@ internal object TrialStackPolicy {
         }
         if (eligible.isEmpty()) return emptyList()
         val filtered = if (excludeRestricted) {
-            eligible.filterNot { isRestrictedOfferMetadata(it) || "student" in it.productId.lowercase() }
-                .ifEmpty { eligible }
+            eligible.filterNot {
+                !isKnownSequentialChainOffer(it) &&
+                    (isRestrictedOfferMetadata(it) || "student" in it.productId.lowercase())
+            }.ifEmpty { eligible }
         } else {
             eligible
         }
         val deduped = LinkedHashMap<String, TrialStackCandidate>()
         for (item in filtered) {
-            val key = "${item.productId.lowercase()}|${item.basePlanId}|${item.offerId.orEmpty().lowercase()}"
-            deduped.putIfAbsent(key, item)
+            deduped.putIfAbsent(sequentialStepKey(item), item)
         }
-        if (preferUnrestrictedFirst) {
-            return deduped.values.sortedWith(
-                compareBy<TrialStackCandidate> { if (isUnrestrictedFreeTrial(it)) 0 else 1 }
-                    .thenBy { sequentialTierRank(tierFamilyOf(it.productId)) }
+        val activeLower = activeProductIds.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
+        val groupedByProduct = deduped.values.groupBy { it.productId.lowercase() }
+        val selectedGroups = if (stackableChainsOnly) {
+            groupedByProduct.filter { (productLower, items) ->
+                items.size >= 2 ||
+                    productLower in activeLower ||
+                    tierFamilyOf(items.first().productId) == TrialTierFamily.ADDON
+            }.ifEmpty { groupedByProduct }
+        } else {
+            groupedByProduct
+        }
+        val sortedGroups = selectedGroups.entries.sortedWith(
+            compareBy<Map.Entry<String, List<TrialStackCandidate>>> { (productLower, _) ->
+                if (productLower in activeLower) 0 else 1
+            }.thenBy { (_, items) ->
+                if (!stackableChainsOnly) {
+                    0
+                } else {
+                    when {
+                        items.size >= 2 -> 0
+                        tierFamilyOf(items.first().productId) == TrialTierFamily.ADDON -> 1
+                        else -> 2
+                    }
+                }
+            }.thenBy { (_, items) ->
+                if (preferUnrestrictedFirst && items.any(::isUnrestrictedFreeTrial)) 0 else if (preferUnrestrictedFirst) 1 else 0
+            }.thenBy { (_, items) ->
+                sequentialTierRank(tierFamilyOf(items.first().productId))
+            }.thenBy { (_, items) ->
+                items.minOf(::sequentialAnchorRank)
+            }.thenByDescending { (_, items) ->
+                items.maxOf { it.months }
+            }.thenBy { (productLower, _) ->
+                productLower
+            },
+        )
+        return sortedGroups.flatMap { (_, items) ->
+            items.sortedWith(
+                compareBy<TrialStackCandidate> { sequentialAnchorRank(it) }
+                    .thenBy { if (preferUnrestrictedFirst && isUnrestrictedFreeTrial(it)) 0 else if (preferUnrestrictedFirst) 1 else 0 }
                     .thenByDescending { it.months }
-                    .thenBy { sequentialAnchorRank(it) }
-                    .thenBy { it.productId.lowercase() }
+                    .thenBy { if (isRestrictedOfferMetadata(it)) 1 else 0 }
                     .thenBy { it.offerId.orEmpty().lowercase() },
             )
         }
-        return deduped.values.sortedWith(
-            compareBy<TrialStackCandidate> { sequentialTierRank(tierFamilyOf(it.productId)) }
-                .thenBy { sequentialAnchorRank(it) }
-                .thenByDescending { it.months }
-                .thenBy { if (isRestrictedOfferMetadata(it)) 1 else 0 }
-                .thenBy { it.productId.lowercase() }
-                .thenBy { it.offerId.orEmpty().lowercase() },
-        )
     }
 
     private fun sequentialTierRank(family: TrialTierFamily): Int = when (family) {

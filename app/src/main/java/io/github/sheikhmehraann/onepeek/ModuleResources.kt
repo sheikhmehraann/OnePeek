@@ -421,5 +421,13 @@ internal object ModuleResources {
         R.string.action_back_to_queue to "Queue List",
         R.string.seq_in_cross_sku_warning to "\n\nIndia (IN) notice: Google Play often rejects SubscriptionUpdateParams upgrades across different SKUs or on UPI AutoPay mandates (\"item not available\"). If rejected, tap Mode -> New Subscription or Skip to Next SKU.",
         R.string.seq_addon_standalone_note to "\n\nAdd-on checkout: launched standalone without replacing your base Google One plan (requires an active base Google One subscription on Play).",
+        R.string.seq_cross_sku_block_title to "Cross-SKU Stacking Blocked (IN)",
+        R.string.seq_cross_sku_block_message to "Account: %1\$s\nActive subscription: %2\$s\nSelected step: %3\$s (%4\$s)\n\nGoogle Play in India only allows mode=5 free-trial stacking between offers of the SAME product (%2\$s). Sending mode=5 to a different SKU causes \"The item you requested is not available for purchase\".\n\nUse another offer on %2\$s to stack, pick standalone Add-ons, or test New Subscription (no token) on a clean account.",
+        R.string.action_stack_same_sku to "Stack Same SKU (%1\$d/%2\$d)",
+        R.string.action_try_new_no_token to "Try New Sub (No Token)",
+        R.string.seq_ack_wait_title to "Waiting for Google One Acknowledgment",
+        R.string.seq_ack_wait_message to "Your previous checkout (%1\$s) is purchased in Google Play, but Google One has not acknowledged it yet.\n\nLaunching the next mode=5 step before acknowledgment fails with \"item not available\". Wait 5-10 seconds and tap Recheck & Continue.",
+        R.string.action_recheck_continue to "Recheck & Continue",
+        R.string.action_try_mode5_anyway to "Try mode=5 Anyway",
     )
 }

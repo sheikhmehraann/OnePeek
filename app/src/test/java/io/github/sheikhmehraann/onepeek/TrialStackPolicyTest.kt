@@ -440,13 +440,55 @@ class TrialStackPolicyTest {
             candidate("g1.2tb.ai.subs_variant", "P1Y", offerId = "12months-eft", offerToken = "t_eft12", offerTags = listOf("eft", "genai", "play", "promotional")),
             candidate("g1.2tb.ai.subs_variant", "P6M", offerId = "6months-eft-ss-2026", offerToken = "t_ss2026", offerTags = listOf("eft", "promotional")),
             candidate("g1.2tb.subs_variant", "P6M", offerId = "6months-eft", offerToken = "t_open6", offerTags = emptyList()),
+            candidate("g1.2tb.subs_variant", "P13W1D", offerId = "3months-eft", offerToken = "t_sv3", offerTags = listOf("eft", "play", "promotional")),
             candidate("g1.2tb.3months_eft", "P13W1D", offerId = "freetrial", offerToken = "t_open3", offerTags = emptyList()),
+            candidate("g1.youtube_premium_individual_add_on", "P1M", offerId = "eft-1mo", offerToken = "t_yt", offerTags = listOf("eft")),
         )
-        val openFirst = TrialStackPolicy.selectSequentialQueue(indiaMixed, preferUnrestrictedFirst = true)
+        // Contiguous same-product grouping keeps g1.2tb.subs_variant's 2 offers together and preserves 6months-eft-ss-2026.
+        val chainsOnly = TrialStackPolicy.selectSequentialQueue(
+            indiaMixed,
+            preferUnrestrictedFirst = true,
+            stackableChainsOnly = true,
+        )
         assertEquals(
-            listOf("g1.2tb.subs_variant:6months-eft", "g1.2tb.3months_eft:freetrial", "g1.2tb.ai.subs_variant:12months-eft"),
-            openFirst.map { "${it.productId}:${it.offerId}" },
+            listOf(
+                "g1.2tb.subs_variant:6months-eft",
+                "g1.2tb.subs_variant:3months-eft",
+                "g1.2tb.ai.subs_variant:12months-eft",
+                "g1.2tb.ai.subs_variant:6months-eft-ss-2026",
+                "g1.youtube_premium_individual_add_on:eft-1mo",
+            ),
+            chainsOnly.map { "${it.productId}:${it.offerId}" },
         )
-        assertEquals(1, TrialStackPolicy.nextDifferentProductIndex(openFirst, 0))
+        // Active subscription pins its exact product chain to the top and only auto-advances to same-SKU or ADDON.
+        val activePinned = TrialStackPolicy.selectSequentialQueue(
+            indiaMixed,
+            preferUnrestrictedFirst = true,
+            activeProductIds = setOf("g1.2tb.ai.subs_variant"),
+            stackableChainsOnly = true,
+        )
+        assertEquals(
+            listOf("g1.2tb.ai.subs_variant:12months-eft", "g1.2tb.ai.subs_variant:6months-eft-ss-2026"),
+            activePinned.take(2).map { "${it.productId}:${it.offerId}" },
+        )
+        val doneFirst = setOf(TrialStackPolicy.sequentialStepKey(activePinned[0]))
+        val nextSame = TrialStackPolicy.nextSequentialStepIndex(
+            queue = activePinned,
+            activeProductIds = setOf("g1.2tb.ai.subs_variant"),
+            completedKeys = doneFirst,
+            failedKeys = emptySet(),
+            afterIndex = 0,
+        )
+        assertEquals(1, nextSame)
+        val doneBoth = doneFirst + TrialStackPolicy.sequentialStepKey(activePinned[1])
+        val nextAddon = TrialStackPolicy.nextSequentialStepIndex(
+            queue = activePinned,
+            activeProductIds = setOf("g1.2tb.ai.subs_variant"),
+            completedKeys = doneBoth,
+            failedKeys = emptySet(),
+            afterIndex = 1,
+        )
+        assertEquals("g1.youtube_premium_individual_add_on", activePinned[nextAddon].productId)
+        assertEquals(2, TrialStackPolicy.nextDifferentProductIndex(chainsOnly, 0))
     }
 }

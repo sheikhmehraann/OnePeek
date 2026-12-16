@@ -3141,7 +3141,7 @@ internal class BillingSession(activity: Activity) {
     }
 
     private fun startSequentialQueueFlow(
-        mode: TrialStackPolicy.SequentialMode = TrialStackPolicy.SequentialMode.INDIA_AI_PRO_ALL,
+        mode: TrialStackPolicy.SequentialMode = TrialStackPolicy.SequentialMode.INDIA_SAME_SKU_CHAINS,
         manualToken: String? = null,
     ) {
         if (closed) return
@@ -3168,15 +3168,31 @@ internal class BillingSession(activity: Activity) {
                             buildOfferEntry(product, offer)
                         }
                     }
-                    val preferOpen = mode == TrialStackPolicy.SequentialMode.INDIA_UNRESTRICTED
-                    val queue = buildSequentialSteps(
-                        entries = entries,
-                        includeRiskyLong = false,
-                        preferredFamily = null,
-                        preferUnrestrictedFirst = preferOpen,
-                    )
                     queryGoogleOneRecords(billing, currentId) { _, records ->
-                        val effectiveRecords = mergeManualTokenRecord(manualToken, querySkus.firstOrNull() ?: TrialStackPolicy.SUBS_VARIANT_PRODUCT_ID, records)
+                        val effectiveRecords = mergeManualTokenRecord(
+                            manualToken,
+                            querySkus.firstOrNull() ?: TrialStackPolicy.SUBS_VARIANT_PRODUCT_ID,
+                            records,
+                        )
+                        val activeProducts = SubscriptionPolicy.findReplaceable(effectiveRecords)
+                            .flatMap { it.products }
+                            .toSet()
+                        val preferOpen = mode == TrialStackPolicy.SequentialMode.INDIA_UNRESTRICTED ||
+                            mode == TrialStackPolicy.SequentialMode.INDIA_SAME_SKU_CHAINS
+                        val chainsOnly = mode == TrialStackPolicy.SequentialMode.INDIA_SAME_SKU_CHAINS
+                        val preferredFamily = if (mode == TrialStackPolicy.SequentialMode.INDIA_ADDONS) {
+                            TrialTierFamily.ADDON
+                        } else {
+                            null
+                        }
+                        val queue = buildSequentialSteps(
+                            entries = entries,
+                            includeRiskyLong = false,
+                            preferredFamily = preferredFamily,
+                            preferUnrestrictedFirst = preferOpen,
+                            activeProductIds = activeProducts,
+                            stackableChainsOnly = chainsOnly,
+                        )
                         onUi(currentId) { currentActivity ->
                             showSequentialQueueDialog(
                                 activity = currentActivity,
@@ -3212,14 +3228,22 @@ internal class BillingSession(activity: Activity) {
                 buildOfferEntry(product, offer)
             }
         }
-        val queue = buildSequentialSteps(entries, includeRiskyLong = includeRiskyLong, preferredFamily = preferredFamily)
-        if (queue.isEmpty()) {
-            startSequentialQueueFlow(TrialStackPolicy.SequentialMode.INDIA_AI_PRO_ALL)
-            return
-        }
         withReadyBilling(activity, id) { billing ->
             queryGoogleOneRecords(billing, id) { _, records ->
+                val activeProducts = SubscriptionPolicy.findReplaceable(records)
+                    .flatMap { it.products }
+                    .toSet()
+                val queue = buildSequentialSteps(
+                    entries = entries,
+                    includeRiskyLong = includeRiskyLong,
+                    preferredFamily = preferredFamily,
+                    activeProductIds = activeProducts,
+                )
                 onUi(id) { currentActivity ->
+                    if (queue.isEmpty()) {
+                        startSequentialQueueFlow(TrialStackPolicy.SequentialMode.INDIA_SAME_SKU_CHAINS)
+                        return@onUi
+                    }
                     showSequentialQueueDialog(
                         activity = currentActivity,
                         id = id,
@@ -3237,7 +3261,7 @@ internal class BillingSession(activity: Activity) {
                                 activeRecords = merged,
                                 completedKeys = emptySet(),
                                 onReload = { nextToken ->
-                                    startSequentialQueueFlow(TrialStackPolicy.SequentialMode.INDIA_AI_PRO_ALL, manualToken = nextToken)
+                                    startSequentialQueueFlow(TrialStackPolicy.SequentialMode.INDIA_SAME_SKU_CHAINS, manualToken = nextToken)
                                 },
                             )
                         },
@@ -3253,19 +3277,27 @@ internal class BillingSession(activity: Activity) {
         title: String,
         offers: List<OfferEntry>,
     ) {
-        val queue = buildSequentialSteps(offers, includeRiskyLong = true, preferredFamily = null).ifEmpty {
-            offers.mapNotNull { offer ->
-                val candidate = toTrialStackCandidates(listOf(offer)).firstOrNull() ?: return@mapNotNull null
-                SequentialStepItem(candidate, offer)
-            }
-        }
-        if (queue.isEmpty()) {
-            startSequentialQueueFlow(TrialStackPolicy.SequentialMode.INDIA_AI_PRO_ALL)
-            return
-        }
         withReadyBilling(activity, id) { billing ->
             queryGoogleOneRecords(billing, id) { _, records ->
+                val activeProducts = SubscriptionPolicy.findReplaceable(records)
+                    .flatMap { it.products }
+                    .toSet()
+                val queue = buildSequentialSteps(
+                    entries = offers,
+                    includeRiskyLong = true,
+                    preferredFamily = null,
+                    activeProductIds = activeProducts,
+                ).ifEmpty {
+                    offers.mapNotNull { offer ->
+                        val candidate = toTrialStackCandidates(listOf(offer)).firstOrNull() ?: return@mapNotNull null
+                        SequentialStepItem(candidate, offer)
+                    }
+                }
                 onUi(id) { currentActivity ->
+                    if (queue.isEmpty()) {
+                        startSequentialQueueFlow(TrialStackPolicy.SequentialMode.INDIA_SAME_SKU_CHAINS)
+                        return@onUi
+                    }
                     showSequentialQueueDialog(
                         activity = currentActivity,
                         id = id,
@@ -3283,7 +3315,7 @@ internal class BillingSession(activity: Activity) {
                                 activeRecords = merged,
                                 completedKeys = emptySet(),
                                 onReload = { nextToken ->
-                                    startSequentialQueueFlow(TrialStackPolicy.SequentialMode.INDIA_AI_PRO_ALL, manualToken = nextToken)
+                                    startSequentialQueueFlow(TrialStackPolicy.SequentialMode.INDIA_SAME_SKU_CHAINS, manualToken = nextToken)
                                 },
                             )
                         },
@@ -3298,6 +3330,8 @@ internal class BillingSession(activity: Activity) {
         includeRiskyLong: Boolean,
         preferredFamily: TrialTierFamily?,
         preferUnrestrictedFirst: Boolean = false,
+        activeProductIds: Set<String> = emptySet(),
+        stackableChainsOnly: Boolean = false,
     ): List<SequentialStepItem> {
         val entryByKey = LinkedHashMap<String, OfferEntry>()
         for (entry in entries) {
@@ -3310,9 +3344,11 @@ internal class BillingSession(activity: Activity) {
             preferredFamily = preferredFamily,
             excludeRestricted = true,
             preferUnrestrictedFirst = preferUnrestrictedFirst,
+            activeProductIds = activeProductIds,
+            stackableChainsOnly = stackableChainsOnly,
         )
         return ordered.mapNotNull { candidate ->
-            val key = "${candidate.productId.lowercase()}|${candidate.basePlanId}|${candidate.offerId.orEmpty().lowercase()}"
+            val key = TrialStackPolicy.sequentialStepKey(candidate)
             val entry = entryByKey[key] ?: return@mapNotNull null
             SequentialStepItem(candidate, entry)
         }
@@ -3374,6 +3410,7 @@ internal class BillingSession(activity: Activity) {
             return
         }
         val activeSub = SubscriptionPolicy.findReplaceable(activeRecords).firstOrNull()
+        val offerCountByProduct = queue.groupingBy { it.candidate.productId.lowercase() }.eachCount()
         val labels = queue.mapIndexed { idx, item ->
             val statePrefix = when {
                 item.key in completedKeys -> "[DONE] "
@@ -3381,15 +3418,20 @@ internal class BillingSession(activity: Activity) {
                 else -> ""
             }
             val isAddon = TrialStackPolicy.tierFamilyOf(item.candidate.productId) == TrialTierFamily.ADDON
+            val offerCount = offerCountByProduct[item.candidate.productId.lowercase()] ?: 1
+            val sameSku = activeSub != null && activeSub.products.any { it.equals(item.candidate.productId, ignoreCase = true) }
             val gateTag = when {
                 isAddon -> "addon"
                 TrialStackPolicy.isUnrestrictedFreeTrial(item.candidate) -> "open"
                 else -> "EFT"
             }
             val modeTag = when {
-                isAddon || activeSub == null -> "new"
+                isAddon -> "new"
+                activeSub == null && offerCount >= 2 -> "x$offerCount/new"
+                activeSub == null -> "1-shot/new"
                 !activeSub.isAutoRenewing -> "canceled!"
-                else -> "mode=5"
+                sameSku -> "STACK mode=5"
+                else -> "CROSS-SKU!"
             }
             val offerTag = item.candidate.offerId ?: item.candidate.basePlanId
             "$statePrefix${idx + 1}. ${item.candidate.productId} ($offerTag) | ${item.candidate.period} [$gateTag/$modeTag]"
@@ -3490,6 +3532,7 @@ internal class BillingSession(activity: Activity) {
                     prorationMode = if (chosenMode == 0) BillingFlowParams.SubscriptionUpdateParams.ReplacementMode.CHARGE_FULL_PRICE else chosenMode,
                     completedKeys = completedKeys,
                     failedKeys = failedKeys,
+                    allowCrossSkuOverride = chosenMode != 0,
                 )
             }
             .setNegativeButton(text(activity, R.string.action_cancel), null)
@@ -3506,6 +3549,7 @@ internal class BillingSession(activity: Activity) {
         prorationMode: Int,
         completedKeys: Set<String>,
         failedKeys: Set<String> = emptySet(),
+        allowCrossSkuOverride: Boolean = false,
     ) {
         val item = queue.getOrNull(stepIndex) ?: return
         val step = item.candidate
@@ -3547,6 +3591,59 @@ internal class BillingSession(activity: Activity) {
                 }
                 .setNegativeButton(text(activity, R.string.action_cancel), null)
                 .show()
+            return
+        }
+        val sameSku = effectiveActiveSub == null ||
+            effectiveActiveSub.products.any { it.equals(step.productId, ignoreCase = true) }
+        if (effectiveActiveSub != null && !sameSku && !allowCrossSkuOverride) {
+            val activeSkuLabel = effectiveActiveSub.products.firstOrNull().orEmpty().ifBlank { "Google One" }
+            val sameSkuIndex = queue.indexOfFirst { candidateItem ->
+                candidateItem.key !in completedKeys &&
+                    candidateItem.key !in failedKeys &&
+                    effectiveActiveSub.products.any { it.equals(candidateItem.candidate.productId, ignoreCase = true) }
+            }
+            val blockBuilder = AlertDialog.Builder(activity)
+                .setTitle(text(activity, R.string.seq_cross_sku_block_title))
+                .setMessage(
+                    text(
+                        activity,
+                        R.string.seq_cross_sku_block_message,
+                        trialStackAccountSummary(activity),
+                        activeSkuLabel,
+                        step.productId,
+                        offerLabel,
+                    ),
+                )
+                .setNeutralButton(text(activity, R.string.action_change_mode, prorationModeShortLabel(prorationMode))) { _, _ ->
+                    if (isCurrent(id)) {
+                        showSequentialModePicker(activity, id, title, queue, stepIndex, effectiveActiveSub, completedKeys, failedKeys)
+                    }
+                }
+                .setNegativeButton(text(activity, R.string.action_cancel), null)
+            if (sameSkuIndex in queue.indices) {
+                blockBuilder.setPositiveButton(text(activity, R.string.action_stack_same_sku, sameSkuIndex + 1, queue.size)) { _, _ ->
+                    if (isCurrent(id)) {
+                        confirmSequentialQueueStep(
+                            activity = activity,
+                            id = id,
+                            title = title,
+                            queue = queue,
+                            stepIndex = sameSkuIndex,
+                            activeSub = effectiveActiveSub,
+                            prorationMode = prorationMode,
+                            completedKeys = completedKeys,
+                            failedKeys = failedKeys,
+                        )
+                    }
+                }
+            } else {
+                blockBuilder.setPositiveButton(text(activity, R.string.action_try_new_no_token)) { _, _ ->
+                    if (!isCurrent(id)) return@setPositiveButton
+                    pendingSequentialStack = state.copy(prorationMode = 0, activeSub = null)
+                    launchSequentialOfferFresh(activity, id, offerEntry, replacement = null)
+                }
+            }
+            blockBuilder.show()
             return
         }
         val extraNotes = buildString {
@@ -3701,10 +3798,24 @@ internal class BillingSession(activity: Activity) {
         val item = failedSeq.queue.getOrNull(failedSeq.stepIndex) ?: return
         val offerTag = item.candidate.offerId ?: item.candidate.basePlanId
         val updatedFailed = failedSeq.failedKeys + item.key
-        val nextSkuIndex = TrialStackPolicy.nextDifferentProductIndex(
-            failedSeq.queue.map { it.candidate },
-            failedSeq.stepIndex,
-        )
+        val candidates = failedSeq.queue.map { it.candidate }
+        val activeProducts = failedSeq.activeSub?.products?.toSet().orEmpty()
+        val nextSameIdx = if (activeProducts.isNotEmpty()) {
+            TrialStackPolicy.nextSequentialStepIndex(
+                queue = candidates,
+                activeProductIds = activeProducts,
+                completedKeys = failedSeq.completedKeys,
+                failedKeys = updatedFailed,
+                afterIndex = failedSeq.stepIndex,
+            )
+        } else {
+            -1
+        }
+        val nextSkuIndex = if (nextSameIdx >= 0) {
+            nextSameIdx
+        } else {
+            TrialStackPolicy.nextDifferentProductIndex(candidates, failedSeq.stepIndex)
+        }
         onUi(id) { activity ->
             val builder = AlertDialog.Builder(activity)
                 .setTitle(text(activity, R.string.stack_failure_title, codeLabel))
@@ -3723,7 +3834,8 @@ internal class BillingSession(activity: Activity) {
                     ),
                 )
             if (nextSkuIndex in failedSeq.queue.indices) {
-                builder.setPositiveButton(text(activity, R.string.action_skip_next_sku, nextSkuIndex + 1, failedSeq.queue.size)) { _, _ ->
+                val nextRes = if (nextSameIdx >= 0) R.string.action_stack_same_sku else R.string.action_skip_next_sku
+                builder.setPositiveButton(text(activity, nextRes, nextSkuIndex + 1, failedSeq.queue.size)) { _, _ ->
                     if (isCurrent(id)) {
                         confirmSequentialQueueStep(
                             activity = activity,
@@ -3753,7 +3865,7 @@ internal class BillingSession(activity: Activity) {
                         failedKeys = updatedFailed,
                         onReload = { token ->
                             startSequentialQueueFlow(
-                                mode = TrialStackPolicy.SequentialMode.INDIA_UNRESTRICTED,
+                                mode = TrialStackPolicy.SequentialMode.INDIA_SAME_SKU_CHAINS,
                                 manualToken = token,
                             )
                         },
@@ -3779,7 +3891,7 @@ internal class BillingSession(activity: Activity) {
                 builder.setNegativeButton(text(activity, R.string.action_account)) { _, _ ->
                     if (isCurrent(id)) {
                         showAccountPicker(activity, id, emptyList(), FilterMode.FREE_TRIALS, rescanOnSelect = false) {
-                            startSequentialQueueFlow(mode = TrialStackPolicy.SequentialMode.INDIA_UNRESTRICTED)
+                            startSequentialQueueFlow(mode = TrialStackPolicy.SequentialMode.INDIA_SAME_SKU_CHAINS)
                         }
                     }
                 }
@@ -4696,13 +4808,33 @@ internal class BillingSession(activity: Activity) {
         val nextSeqState = completedSeq?.let { seq ->
             val currentItem = seq.queue.getOrNull(seq.stepIndex)
             val updatedCompleted = if (currentItem != null) seq.completedKeys + currentItem.key else seq.completedKeys
-            val freshSub = googleOneRecords.firstOrNull { it.isPurchased && it.purchaseToken.isNotBlank() }
+            val freshReplaceable = SubscriptionPolicy.findReplaceable(googleOneRecords).firstOrNull()
                 ?: seq.activeSub
-            seq.copy(
-                stepIndex = seq.stepIndex + 1,
-                activeSub = freshSub,
+            val activeProducts = buildSet {
+                googleOneRecords.filter { it.isPurchased }.forEach { addAll(it.products) }
+                if (isEmpty()) {
+                    currentItem?.candidate?.productId
+                        ?.takeIf { TrialStackPolicy.tierFamilyOf(it) != TrialTierFamily.ADDON }
+                        ?.let(::add)
+                    seq.activeSub?.products?.let(::addAll)
+                }
+            }
+            val nextIdx = TrialStackPolicy.nextSequentialStepIndex(
+                queue = seq.queue.map { it.candidate },
+                activeProductIds = activeProducts,
                 completedKeys = updatedCompleted,
-            ).takeIf { it.stepIndex < it.queue.size }
+                failedKeys = seq.failedKeys,
+                afterIndex = seq.stepIndex,
+            )
+            if (nextIdx in seq.queue.indices) {
+                seq.copy(
+                    stepIndex = nextIdx,
+                    activeSub = freshReplaceable,
+                    completedKeys = updatedCompleted,
+                )
+            } else {
+                null
+            }
         }
         if (googleOneRecords.isNotEmpty()) {
             val matchedInitial = SubscriptionPolicy.findCheckoutRecords(googleOneRecords, expectedProducts, baselineTokens)
@@ -4716,8 +4848,27 @@ internal class BillingSession(activity: Activity) {
             queryGoogleOneRecords(activeClient, id) { _, records ->
                 val resolvedNext = nextSeqState?.let { seq ->
                     val fresh = SubscriptionPolicy.findReplaceable(records).firstOrNull()
-                        ?: records.firstOrNull { it.isPurchased && it.purchaseToken.isNotBlank() }
-                    if (fresh != null) seq.copy(activeSub = fresh) else seq
+                    val activeProducts = records.filter { it.isPurchased }.flatMap { it.products }.toSet()
+                        .ifEmpty { seq.activeSub?.products?.toSet().orEmpty() }
+                    val recheckedIdx = if (activeProducts.isNotEmpty()) {
+                        TrialStackPolicy.nextSequentialStepIndex(
+                            queue = seq.queue.map { it.candidate },
+                            activeProductIds = activeProducts,
+                            completedKeys = seq.completedKeys,
+                            failedKeys = seq.failedKeys,
+                            afterIndex = -1,
+                        )
+                    } else {
+                        seq.stepIndex
+                    }
+                    if (recheckedIdx in seq.queue.indices) {
+                        seq.copy(
+                            stepIndex = recheckedIdx,
+                            activeSub = fresh ?: seq.activeSub,
+                        )
+                    } else {
+                        null
+                    }
                 }
                 val matchedInitial = SubscriptionPolicy.findCheckoutRecords(records, expectedProducts, baselineTokens)
                 recordCheckoutOutcome(sku, records)
@@ -4876,22 +5027,10 @@ internal class BillingSession(activity: Activity) {
                 .setTitle(text(activity, R.string.dialog_checkout_status_title))
                 .setMessage(message)
             if (nextSequential != null && nextSequential.stepIndex < nextSequential.queue.size) {
-                val freshSub = SubscriptionPolicy.findReplaceable(records).firstOrNull()
-                    ?: records.firstOrNull { it.isPurchased && it.purchaseToken.isNotBlank() }
-                    ?: nextSequential.activeSub
                 builder
                     .setPositiveButton(text(activity, R.string.action_next_seq_step, nextSequential.stepIndex + 1, nextSequential.queue.size)) { _, _ ->
                         if (isCurrent(id)) {
-                            confirmSequentialQueueStep(
-                                activity = activity,
-                                id = id,
-                                title = nextSequential.title,
-                                queue = nextSequential.queue,
-                                stepIndex = nextSequential.stepIndex,
-                                activeSub = freshSub,
-                                prorationMode = BillingFlowParams.SubscriptionUpdateParams.ReplacementMode.CHARGE_FULL_PRICE,
-                                completedKeys = nextSequential.completedKeys,
-                            )
+                            advanceSequentialStep(activity, id, nextSequential)
                         }
                     }
                     .setNeutralButton(text(activity, R.string.action_recheck)) { _, _ ->
@@ -4913,6 +5052,63 @@ internal class BillingSession(activity: Activity) {
                     checkoutStatusDialog = null
                 }
                 .show()
+        }
+    }
+
+    private fun advanceSequentialStep(
+        activity: Activity,
+        id: Int,
+        nextSequential: PendingSequentialStack,
+    ) {
+        if (!isCurrent(id) || activity.isFinishing || activity.isDestroyed) return
+        val targetItem = nextSequential.queue.getOrNull(nextSequential.stepIndex) ?: return
+        val isAddon = TrialStackPolicy.tierFamilyOf(targetItem.candidate.productId) == TrialTierFamily.ADDON
+        toastShort(R.string.status_rechecking)
+        withReadyBilling(activity, id) { billing ->
+            queryGoogleOneRecords(billing, id) { _, records ->
+                val replaceable = SubscriptionPolicy.findReplaceable(records).firstOrNull()
+                val unacked = records.firstOrNull { it.isPurchased && !it.isAcknowledged && it.purchaseToken.isNotBlank() }
+                onUi(id) { currentActivity ->
+                    if (!isAddon && replaceable == null && unacked != null) {
+                        val subLabel = unacked.products.firstOrNull().orEmpty().ifBlank { "Google One" }
+                        AlertDialog.Builder(currentActivity)
+                            .setTitle(text(currentActivity, R.string.seq_ack_wait_title))
+                            .setMessage(text(currentActivity, R.string.seq_ack_wait_message, subLabel))
+                            .setPositiveButton(text(currentActivity, R.string.action_recheck_continue)) { _, _ ->
+                                if (isCurrent(id)) advanceSequentialStep(currentActivity, id, nextSequential)
+                            }
+                            .setNeutralButton(text(currentActivity, R.string.action_try_mode5_anyway)) { _, _ ->
+                                if (isCurrent(id)) {
+                                    confirmSequentialQueueStep(
+                                        activity = currentActivity,
+                                        id = id,
+                                        title = nextSequential.title,
+                                        queue = nextSequential.queue,
+                                        stepIndex = nextSequential.stepIndex,
+                                        activeSub = unacked,
+                                        prorationMode = BillingFlowParams.SubscriptionUpdateParams.ReplacementMode.CHARGE_FULL_PRICE,
+                                        completedKeys = nextSequential.completedKeys,
+                                        failedKeys = nextSequential.failedKeys,
+                                    )
+                                }
+                            }
+                            .setNegativeButton(text(currentActivity, R.string.action_cancel), null)
+                            .show()
+                        return@onUi
+                    }
+                    confirmSequentialQueueStep(
+                        activity = currentActivity,
+                        id = id,
+                        title = nextSequential.title,
+                        queue = nextSequential.queue,
+                        stepIndex = nextSequential.stepIndex,
+                        activeSub = replaceable ?: nextSequential.activeSub,
+                        prorationMode = BillingFlowParams.SubscriptionUpdateParams.ReplacementMode.CHARGE_FULL_PRICE,
+                        completedKeys = nextSequential.completedKeys,
+                        failedKeys = nextSequential.failedKeys,
+                    )
+                }
+            }
         }
     }
 
