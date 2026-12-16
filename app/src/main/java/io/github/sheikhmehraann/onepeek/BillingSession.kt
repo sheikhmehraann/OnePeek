@@ -1232,10 +1232,11 @@ internal class BillingSession(activity: Activity) {
                     val matchedOffers = mutableListOf<OfferEntry>()
                     val changedProducts = mutableListOf<String>()
                     for (reviewed in reviewedItems) {
-                        val product = freshByProduct[reviewed.productId]
-                        val freshOffer = product?.subscriptionOfferDetails.orEmpty()
-                            .map { buildOfferEntry(product, it) }
-                            .firstOrNull { MultiCartPolicy.termsMatch(reviewed, toMultiCartItem(it)) }
+                        val freshOffer = freshByProduct[reviewed.productId]?.let { product ->
+                            product.subscriptionOfferDetails.orEmpty()
+                                .map { buildOfferEntry(product, it) }
+                                .firstOrNull { MultiCartPolicy.termsMatch(reviewed, toMultiCartItem(it)) }
+                        }
                         if (freshOffer != null) {
                             matchedOffers.add(freshOffer)
                         } else {
