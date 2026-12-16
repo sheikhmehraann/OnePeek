@@ -1225,7 +1225,7 @@ internal class BillingSession(activity: Activity) {
             .setMultiChoiceItems(labels, checked) { _, index, isChecked ->
                 checked[index] = isChecked
             }
-            .setPositiveButton(text(activity, R.string.action_continue)) { _, _ ->
+            .setPositiveButton(text(activity, R.string.action_checkout)) { _, _ ->
                 if (!isCurrent(id)) return@setPositiveButton
                 val picked = candidates.filterIndexed { index, _ -> checked[index] }
                 if (picked.isEmpty()) {
@@ -1241,10 +1241,10 @@ internal class BillingSession(activity: Activity) {
                 if (issue != null) {
                     showErrorDialog(id, text(activity, R.string.multi_cart_invalid, issue.name))
                 } else {
-                    checkActiveAndConfirmMultiCart(
+                    refreshAndLaunchMultiCart(
                         activity = activity,
                         id = id,
-                        picked = orderedPicked,
+                        reviewedOffers = orderedPicked,
                         stage = stage,
                         requireSameRecurring = true,
                         allOffers = allOffers,
@@ -1402,92 +1402,40 @@ internal class BillingSession(activity: Activity) {
             val price = OfferPricing.formatCompactPrice(offer.phases, offer.isEft)
             "${idx + 1}. ${offer.product.productId} ($offerTag) | $price"
         }.joinToString("\n")
-        val unsupportedRegion = if (picked.size > 1) {
-            TrialStackPolicy.multiLineUnsupportedRegion(
-                countryCode = cachedCountryCode ?: HookDiagnostics.currentBillingCountry(),
-                currencyCodes = items.map { it.currencyCode },
-            )
-        } else {
-            null
-        }
-        val notes = unsupportedRegion?.let { text(activity, R.string.stack_multiline_region_warning, it) }.orEmpty()
-        val message = text(activity, R.string.multi_cart_confirm, accountSummary(activity), picked.size, recurringLabel, lines, notes)
-        val builder = AlertDialog.Builder(activity)
+        val message = text(activity, R.string.multi_cart_confirm, accountSummary(activity), picked.size, recurringLabel, lines, "")
+        AlertDialog.Builder(activity)
             .setTitle(text(activity, R.string.multi_cart_title, picked.size))
             .setMessage(message)
-        if (unsupportedRegion != null) {
-            builder
-                .setPositiveButton(text(activity, R.string.action_checkout_anyway)) { _, _ ->
-                    if (isCurrent(id)) {
-                        refreshAndLaunchMultiCart(
-                            activity = activity,
-                            id = id,
-                            reviewedOffers = picked,
-                            stage = stage,
-                            requireSameRecurring = requireSameRecurring,
-                            allOffers = allOffers,
-                            targetRecurringPeriod = targetRecurringPeriod,
-                            verifiedOkProducts = verifiedOkProducts,
-                            failedProducts = failedProducts,
-                        )
-                    }
+            .setPositiveButton(text(activity, R.string.action_checkout)) { _, _ ->
+                if (isCurrent(id)) {
+                    refreshAndLaunchMultiCart(
+                        activity = activity,
+                        id = id,
+                        reviewedOffers = picked,
+                        stage = stage,
+                        requireSameRecurring = requireSameRecurring,
+                        allOffers = allOffers,
+                        targetRecurringPeriod = targetRecurringPeriod,
+                        verifiedOkProducts = verifiedOkProducts,
+                        failedProducts = failedProducts,
+                    )
                 }
-                .setNeutralButton(text(activity, R.string.action_seq_queue)) { _, _ ->
-                    if (isCurrent(id)) {
-                        launchSequentialQueueFromOffers(
-                            activity = activity,
-                            id = id,
-                            title = text(activity, R.string.action_seq_queue),
-                            offers = picked,
-                        )
-                    }
+            }
+            .setNeutralButton(text(activity, R.string.action_edit_cart)) { _, _ ->
+                if (isCurrent(id)) {
+                    showMultiCartPicker(
+                        activity = activity,
+                        id = id,
+                        allOffers = allOffers,
+                        stage = stage,
+                        targetRecurringPeriod = targetRecurringPeriod,
+                        verifiedOkProducts = verifiedOkProducts,
+                        failedProducts = failedProducts,
+                    )
                 }
-                .setNegativeButton(text(activity, R.string.action_edit_cart)) { _, _ ->
-                    if (isCurrent(id)) {
-                        showMultiCartPicker(
-                            activity = activity,
-                            id = id,
-                            allOffers = allOffers,
-                            stage = stage,
-                            targetRecurringPeriod = targetRecurringPeriod,
-                            verifiedOkProducts = verifiedOkProducts,
-                            failedProducts = failedProducts,
-                        )
-                    }
-                }
-        } else {
-            builder
-                .setPositiveButton(text(activity, R.string.action_checkout)) { _, _ ->
-                    if (isCurrent(id)) {
-                        refreshAndLaunchMultiCart(
-                            activity = activity,
-                            id = id,
-                            reviewedOffers = picked,
-                            stage = stage,
-                            requireSameRecurring = requireSameRecurring,
-                            allOffers = allOffers,
-                            targetRecurringPeriod = targetRecurringPeriod,
-                            verifiedOkProducts = verifiedOkProducts,
-                            failedProducts = failedProducts,
-                        )
-                    }
-                }
-                .setNeutralButton(text(activity, R.string.action_edit_cart)) { _, _ ->
-                    if (isCurrent(id)) {
-                        showMultiCartPicker(
-                            activity = activity,
-                            id = id,
-                            allOffers = allOffers,
-                            stage = stage,
-                            targetRecurringPeriod = targetRecurringPeriod,
-                            verifiedOkProducts = verifiedOkProducts,
-                            failedProducts = failedProducts,
-                        )
-                    }
-                }
-                .setNegativeButton(text(activity, R.string.action_cancel), null)
-        }
-        builder.show()
+            }
+            .setNegativeButton(text(activity, R.string.action_cancel), null)
+            .show()
     }
 
     private fun refreshAndLaunchMultiCart(
@@ -2979,18 +2927,7 @@ internal class BillingSession(activity: Activity) {
             val offerLabel = item.offerId ?: item.basePlanId
             "${index + 1}. ${item.productId} ($offerLabel, ${item.period} -> ${item.recurringPeriod})"
         }.joinToString("\n")
-        val unsupportedRegion = if (picked.size > 1) {
-            TrialStackPolicy.multiLineUnsupportedRegion(
-                countryCode = cachedCountryCode ?: HookDiagnostics.currentBillingCountry(),
-                currencyCodes = picked.map { it.currencyCode },
-            )
-        } else {
-            null
-        }
         val notes = buildString {
-            if (unsupportedRegion != null) {
-                append(text(activity, R.string.stack_multiline_region_warning, unsupportedRegion))
-            }
             lastTrialStackPartialNote?.let { append(it) }
             if (picked.any(TrialStackPolicy::isRiskyLongOffer)) {
                 append(text(activity, R.string.stack_p15m_included_warning))
@@ -3019,76 +2956,30 @@ internal class BillingSession(activity: Activity) {
             lines,
             notes,
         )
-        val dialogBuilder = AlertDialog.Builder(activity)
+        AlertDialog.Builder(activity)
             .setTitle(text(activity, R.string.stack_dialog_title, picked.size))
             .setMessage(message)
-        if (unsupportedRegion != null) {
-            val singleLongest = picked.last()
-            dialogBuilder
-                .setPositiveButton(text(activity, R.string.action_seq_queue)) { _, _ ->
-                    if (isCurrent(id)) {
-                        launchSequentialQueueFromProductMap(
-                            activity = activity,
-                            id = id,
-                            title = tierFamilyLabel(activity, group.family),
-                            productMap = productMap,
-                            includeRiskyLong = includeRiskyLong,
-                            preferredFamily = group.family,
-                        )
-                    }
+            .setPositiveButton(text(activity, R.string.action_checkout)) { _, _ ->
+                if (isCurrent(id)) {
+                    refreshAndLaunchTrialStack(
+                        activity = activity,
+                        id = id,
+                        productMap = productMap,
+                        rawCandidates = rawCandidates,
+                        includeRiskyLong = includeRiskyLong,
+                        group = group,
+                        picked = picked,
+                        onRescanAccount = onRescanAccount,
+                    )
                 }
-                .setNeutralButton(text(activity, R.string.action_test_single_longest)) { _, _ ->
-                    if (isCurrent(id)) {
-                        refreshAndLaunchTrialStack(
-                            activity = activity,
-                            id = id,
-                            productMap = productMap,
-                            rawCandidates = rawCandidates,
-                            includeRiskyLong = includeRiskyLong,
-                            group = group,
-                            picked = listOf(singleLongest),
-                            onRescanAccount = onRescanAccount,
-                        )
-                    }
+            }
+            .setNeutralButton(text(activity, R.string.action_back)) { _, _ ->
+                if (isCurrent(id)) {
+                    showTrialStackPicker(activity, id, productMap, rawCandidates, includeRiskyLong, group, picked.map { it.productId }.toSet(), onRescanAccount)
                 }
-                .setNegativeButton(text(activity, R.string.action_checkout_anyway)) { _, _ ->
-                    if (isCurrent(id)) {
-                        refreshAndLaunchTrialStack(
-                            activity = activity,
-                            id = id,
-                            productMap = productMap,
-                            rawCandidates = rawCandidates,
-                            includeRiskyLong = includeRiskyLong,
-                            group = group,
-                            picked = picked,
-                            onRescanAccount = onRescanAccount,
-                        )
-                    }
-                }
-        } else {
-            dialogBuilder
-                .setPositiveButton(text(activity, R.string.action_checkout)) { _, _ ->
-                    if (isCurrent(id)) {
-                        refreshAndLaunchTrialStack(
-                            activity = activity,
-                            id = id,
-                            productMap = productMap,
-                            rawCandidates = rawCandidates,
-                            includeRiskyLong = includeRiskyLong,
-                            group = group,
-                            picked = picked,
-                            onRescanAccount = onRescanAccount,
-                        )
-                    }
-                }
-                .setNeutralButton(text(activity, R.string.action_back)) { _, _ ->
-                    if (isCurrent(id)) {
-                        showTrialStackPicker(activity, id, productMap, rawCandidates, includeRiskyLong, group, picked.map { it.productId }.toSet(), onRescanAccount)
-                    }
-                }
-                .setNegativeButton(text(activity, R.string.action_cancel), null)
-        }
-        dialogBuilder.show()
+            }
+            .setNegativeButton(text(activity, R.string.action_cancel), null)
+            .show()
     }
 
     private fun refreshAndLaunchTrialStack(
@@ -3362,19 +3253,13 @@ internal class BillingSession(activity: Activity) {
             val offerHint = item.offerId?.takeIf { it.isNotBlank() } ?: item.basePlanId
             "- ${item.productId} ($offerHint, ${item.period})"
         }
-        val isMultiLineBillingUnavailable = responseCode == BillingClient.BillingResponseCode.BILLING_UNAVAILABLE && failedStack.picked.size > 1
-        val messageRes = if (isMultiLineBillingUnavailable) {
-            R.string.stack_failure_billing_unavailable_message
-        } else {
-            R.string.stack_failure_message
-        }
         onUi(id) { activity ->
             val builder = AlertDialog.Builder(activity)
                 .setTitle(text(activity, R.string.stack_failure_title, codeLabel))
                 .setMessage(
                     text(
                         activity,
-                        messageRes,
+                        R.string.stack_failure_message,
                         trialStackAccountSummary(activity),
                         billingCountryLabel(),
                         failedStack.picked.size,
@@ -3382,66 +3267,11 @@ internal class BillingSession(activity: Activity) {
                         detailLine,
                     ),
                 )
-            if (isMultiLineBillingUnavailable) {
-                val singleLongest = failedStack.picked.last()
-                builder
-                    .setPositiveButton(text(activity, R.string.action_seq_queue)) { _, _ ->
-                        if (isCurrent(id)) {
-                            launchSequentialQueueFromProductMap(
-                                activity = activity,
-                                id = id,
-                                title = tierFamilyLabel(activity, failedStack.group.family),
-                                productMap = failedStack.productMap,
-                                includeRiskyLong = failedStack.includeRiskyLong,
-                                preferredFamily = failedStack.group.family,
-                            )
-                        }
-                    }
-                    .setNeutralButton(text(activity, R.string.action_test_single_longest)) { _, _ ->
-                        if (isCurrent(id)) {
-                            refreshAndLaunchTrialStack(
-                                activity = activity,
-                                id = id,
-                                productMap = failedStack.productMap,
-                                rawCandidates = failedStack.rawCandidates,
-                                includeRiskyLong = failedStack.includeRiskyLong,
-                                group = failedStack.group,
-                                picked = listOf(singleLongest),
-                                onRescanAccount = failedStack.onRescanAccount,
-                            )
-                        }
-                    }
-                    .setNegativeButton(text(activity, R.string.action_account)) { _, _ ->
-                        if (isCurrent(id)) {
-                            showAccountPicker(
-                                activity = activity,
-                                id = id,
-                                allOffers = emptyList(),
-                                mode = FilterMode.ALL,
-                                rescanOnSelect = false,
-                                onAccountSelected = failedStack.onRescanAccount,
-                            )
-                        }
-                    }
-            } else if (failedStack.picked.size > 1) {
+            if (failedStack.picked.size > 1) {
                 val singleShortest = failedStack.picked.first()
                 builder
                     .setNegativeButton(text(activity, R.string.action_close), null)
-                    .setPositiveButton(text(activity, R.string.action_test_single_shortest)) { _, _ ->
-                        if (isCurrent(id)) {
-                            refreshAndLaunchTrialStack(
-                                activity = activity,
-                                id = id,
-                                productMap = failedStack.productMap,
-                                rawCandidates = failedStack.rawCandidates,
-                                includeRiskyLong = failedStack.includeRiskyLong,
-                                group = failedStack.group,
-                                picked = listOf(singleShortest),
-                                onRescanAccount = failedStack.onRescanAccount,
-                            )
-                        }
-                    }
-                    .setNeutralButton(text(activity, R.string.action_bisect_presets)) { _, _ ->
+                    .setPositiveButton(text(activity, R.string.action_bisect_presets)) { _, _ ->
                         if (isCurrent(id)) {
                             showTrialStackPresets(
                                 activity = activity,
@@ -3451,6 +3281,20 @@ internal class BillingSession(activity: Activity) {
                                 includeRiskyLong = failedStack.includeRiskyLong,
                                 group = failedStack.group,
                                 currentPicked = failedStack.picked,
+                                onRescanAccount = failedStack.onRescanAccount,
+                            )
+                        }
+                    }
+                    .setNeutralButton(text(activity, R.string.action_test_single_shortest)) { _, _ ->
+                        if (isCurrent(id)) {
+                            refreshAndLaunchTrialStack(
+                                activity = activity,
+                                id = id,
+                                productMap = failedStack.productMap,
+                                rawCandidates = failedStack.rawCandidates,
+                                includeRiskyLong = failedStack.includeRiskyLong,
+                                group = failedStack.group,
+                                picked = listOf(singleShortest),
                                 onRescanAccount = failedStack.onRescanAccount,
                             )
                         }
@@ -3581,62 +3425,6 @@ internal class BillingSession(activity: Activity) {
                 showErrorDialog(currentId, text(activity, R.string.error_connect_failed, code, message))
             },
         )
-    }
-
-    private fun launchSequentialQueueFromProductMap(
-        activity: Activity,
-        id: Int,
-        title: String,
-        productMap: Map<String, ProductDetails>,
-        includeRiskyLong: Boolean,
-        preferredFamily: TrialTierFamily?,
-    ) {
-        val entries = productMap.values.flatMap { product ->
-            product.subscriptionOfferDetails.orEmpty().map { offer ->
-                buildOfferEntry(product, offer)
-            }
-        }
-        withReadyBilling(activity, id) { billing ->
-            queryGoogleOneRecords(billing, id) { _, records ->
-                val activeProducts = SubscriptionPolicy.findReplaceable(records)
-                    .flatMap { it.products }
-                    .toSet()
-                val queue = buildSequentialSteps(
-                    entries = entries,
-                    includeRiskyLong = includeRiskyLong,
-                    preferredFamily = preferredFamily,
-                    activeProductIds = activeProducts,
-                )
-                onUi(id) { currentActivity ->
-                    if (queue.isEmpty()) {
-                        startSequentialQueueFlow(TrialStackPolicy.SequentialMode.INDIA_SAME_SKU_CHAINS)
-                        return@onUi
-                    }
-                    showSequentialQueueDialog(
-                        activity = currentActivity,
-                        id = id,
-                        title = title,
-                        queue = queue,
-                        activeRecords = records,
-                        completedKeys = emptySet(),
-                        onReload = { token ->
-                            val merged = mergeManualTokenRecord(token, queue.first().candidate.productId, records)
-                            showSequentialQueueDialog(
-                                activity = currentActivity,
-                                id = id,
-                                title = title,
-                                queue = queue,
-                                activeRecords = merged,
-                                completedKeys = emptySet(),
-                                onReload = { nextToken ->
-                                    startSequentialQueueFlow(TrialStackPolicy.SequentialMode.INDIA_SAME_SKU_CHAINS, manualToken = nextToken)
-                                },
-                            )
-                        },
-                    )
-                }
-            }
-        }
     }
 
     private fun launchSequentialQueueFromOffers(
@@ -4696,15 +4484,6 @@ internal class BillingSession(activity: Activity) {
             }.joinToString("\n")
         }
         val priceText = bundle.ultra.firstPhaseFormattedPrice.ifBlank { "${bundle.ultra.firstPhaseAmountMicros} micros" }
-        val unsupportedRegion = if (bundle.trials.isNotEmpty()) {
-            TrialStackPolicy.multiLineUnsupportedRegion(
-                countryCode = cachedCountryCode ?: HookDiagnostics.currentBillingCountry(),
-                currencyCodes = bundle.orderedItems.map { it.currencyCode },
-            )
-        } else {
-            null
-        }
-        val regionNote = unsupportedRegion?.let { text(activity, R.string.stack_multiline_region_warning, it) }.orEmpty()
         val message = text(
             activity,
             R.string.ultra_bundle_confirm,
@@ -4714,7 +4493,7 @@ internal class BillingSession(activity: Activity) {
             bundle.ultra.period,
             bundle.trials.size,
             trialLines,
-        ) + partialNote + regionNote
+        ) + partialNote
         AlertDialog.Builder(activity)
             .setTitle(text(activity, R.string.ultra_bundle_title))
             .setMessage(message)
