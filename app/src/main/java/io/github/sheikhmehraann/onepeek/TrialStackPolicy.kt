@@ -774,7 +774,13 @@ internal object TrialStackPolicy {
                     }
                 }
             }.thenBy { (_, items) ->
-                if (preferUnrestrictedFirst && items.any(::isUnrestrictedFreeTrial)) 0 else if (preferUnrestrictedFirst) 1 else 0
+                if (preferUnrestrictedFirst && items.any(::isUnrestrictedFreeTrial)) {
+                    0
+                } else if (preferUnrestrictedFirst) {
+                    1
+                } else {
+                    0
+                }
             }.thenBy { (_, items) ->
                 sequentialTierRank(tierFamilyOf(items.first().productId))
             }.thenBy { (_, items) ->
@@ -788,7 +794,15 @@ internal object TrialStackPolicy {
         return sortedGroups.flatMap { (_, items) ->
             items.sortedWith(
                 compareBy<TrialStackCandidate> { sequentialAnchorRank(it) }
-                    .thenBy { if (preferUnrestrictedFirst && isUnrestrictedFreeTrial(it)) 0 else if (preferUnrestrictedFirst) 1 else 0 }
+                    .thenBy {
+                        if (preferUnrestrictedFirst && isUnrestrictedFreeTrial(it)) {
+                            0
+                        } else if (preferUnrestrictedFirst) {
+                            1
+                        } else {
+                            0
+                        }
+                    }
                     .thenByDescending { it.months }
                     .thenBy { if (isRestrictedOfferMetadata(it)) 1 else 0 }
                     .thenBy { it.offerId.orEmpty().lowercase() },
