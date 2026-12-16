@@ -90,6 +90,10 @@ internal class BillingSession(activity: Activity) {
         val offers: List<OfferEntry>,
         val stage: String,
         val requireSameRecurring: Boolean,
+        val allOffers: List<OfferEntry> = offers,
+        val targetRecurringPeriod: String? = null,
+        val verifiedOkProducts: Set<String> = emptySet(),
+        val failedProducts: Set<String> = emptySet(),
     )
 
     private data class SequentialStepItem(
@@ -289,25 +293,54 @@ internal class BillingSession(activity: Activity) {
         if (closed || activity.isFinishing || activity.isDestroyed) return
         val entries = arrayOf(
             text(activity, R.string.multi_sku_hub_core_pro),
+            text(activity, R.string.multi_sku_hub_live_pro),
+            text(activity, R.string.multi_sku_hub_live_p1y),
+            text(activity, R.string.multi_sku_hub_live_p1m),
             text(activity, R.string.multi_sku_hub_safe_mega),
-            text(activity, R.string.multi_sku_hub_custom_all),
             text(activity, R.string.multi_sku_hub_in_sequential),
         )
         AlertDialog.Builder(activity)
             .setTitle(text(activity, R.string.multi_sku_hub_title))
             .setItems(entries) { _, index ->
                 when (index) {
-                    0 -> startTrialStackFlow(includeRiskyLong = false, allTiers = false)
-                    1 -> startMegaCartFlow(safe = true)
-                    2 -> startCustomMultiCartScan()
-                    3 -> showSequentialStackPicker(activity)
+                    0 -> startCustomMultiCartScan(
+                        querySkus = TrialStackPolicy.liveAiPro18Skus,
+                        stage = "live_ai_pro_18",
+                        targetRecurringPeriod = "P1M",
+                    )
+
+                    1 -> startCustomMultiCartScan(
+                        querySkus = MultiCartPolicy.liveProP1mTrialSkus,
+                        stage = "live_ai_pro_22",
+                        targetRecurringPeriod = "P1M",
+                    )
+
+                    2 -> startCustomMultiCartScan(
+                        querySkus = MultiCartPolicy.liveAllP1yTrialSkus,
+                        stage = "live_p1y_annual",
+                        targetRecurringPeriod = "P1Y",
+                    )
+
+                    3 -> startCustomMultiCartScan(
+                        querySkus = MultiCartPolicy.liveAllP1mTrialSkus,
+                        stage = "live_all_p1m",
+                        targetRecurringPeriod = "P1M",
+                    )
+
+                    4 -> startMegaCartFlow(safe = true)
+
+                    5 -> showSequentialStackPicker(activity)
                 }
             }
             .setNegativeButton(text(activity, R.string.action_cancel), null)
             .show()
     }
 
-    private fun startCustomMultiCartScan() {
+    private fun startCustomMultiCartScan(
+        querySkus: List<String> = TrialStackPolicy.liveAiPro18Skus,
+        stage: String = "live_ai_pro_18",
+        targetRecurringPeriod: String? = "P1M",
+    ) {
         if (closed) return
         val activity = activityRef.get() ?: return
         if (activity.isFinishing || activity.isDestroyed) return
@@ -316,14 +349,13 @@ internal class BillingSession(activity: Activity) {
         AccountHint.setAutoInjectionSuppressed(false)
         val currentId = startNewRequest()
         toastShort(R.string.status_querying_trial_stack)
-        val querySkus = TrialStackPolicy.safeAllTierCandidateSkus
         connectBilling(
             activity = activity,
             id = currentId,
             autoReconnect = false,
             fetchCountry = true,
             onReady = { billing ->
-                querySingleBatchProducts(billing, currentId, querySkus, "custom_multi_cart_scan") { outcome ->
+                querySingleBatchProducts(billing, currentId, querySkus, stage) { outcome ->
                     if (outcome.scanState == OfferScanState.UNAVAILABLE) {
                         onUi(currentId) { currentActivity ->
                             showErrorDialog(
@@ -338,8 +370,33 @@ internal class BillingSession(activity: Activity) {
                             buildOfferEntry(product, offer)
                         }
                     }
+                    val baseOnlySkus = outcome.products.mapNotNull { product ->
+                        val prodEntries = product.subscriptionOfferDetails.orEmpty().map { buildOfferEntry(product, it) }
+                        if (prodEntries.isNotEmpty() && prodEntries.none { it.isFreeIntro }) product.productId else null
+                    }
                     onUi(currentId) { currentActivity ->
-                        showMultiCartPicker(currentActivity, currentId, entries)
+                        val pickerIndices = MultiCartPolicy.selectPickerIndices(
+                            items = entries.map(::toMultiCartItem),
+                            includeRiskyLong = false,
+                            targetRecurringPeriod = targetRecurringPeriod,
+                        )
+                        if (pickerIndices.isEmpty()) {
+                            val baseMsg = text(currentActivity, R.string.dialog_no_free_trials, accountSummary(currentActivity))
+                            val fullMsg = if (baseOnlySkus.isNotEmpty()) {
+                                baseMsg + text(currentActivity, R.string.stack_base_only_note, baseOnlySkus.take(10).joinToString(", "))
+                            } else {
+                                baseMsg
+                            }
+                            showErrorDialog(currentId, fullMsg)
+                        } else {
+                            showMultiCartPicker(
+                                activity = currentActivity,
+                                id = currentId,
+                                allOffers = entries,
+                                stage = stage,
+                                targetRecurringPeriod = targetRecurringPeriod,
+                            )
+                        }
                     }
                 }
             },
@@ -1105,33 +1162,63 @@ internal class BillingSession(activity: Activity) {
         offerToken = offer.details.offerToken,
         phases = offer.phases,
         hasInstallmentPlan = offer.rawMeta.hasInstallmentPlan,
+        offerTags = offer.details.offerTags,
     )
 
-    private fun showMultiCartPicker(activity: Activity, id: Int, allOffers: List<OfferEntry>) {
+    private fun showMultiCartPicker(
+        activity: Activity,
+        id: Int,
+        allOffers: List<OfferEntry>,
+        stage: String = "custom_multi_cart",
+        targetRecurringPeriod: String? = null,
+        verifiedOkProducts: Set<String> = emptySet(),
+        failedProducts: Set<String> = emptySet(),
+    ) {
         if (!isCurrent(id) || activity.isFinishing || activity.isDestroyed) return
-        val pickerIndices = MultiCartPolicy.selectPickerIndices(allOffers.map(::toMultiCartItem), includeRiskyLong = false)
+        val pickerIndices = MultiCartPolicy.selectPickerIndices(
+            items = allOffers.map(::toMultiCartItem),
+            includeRiskyLong = false,
+            targetRecurringPeriod = targetRecurringPeriod,
+        )
         val candidates = pickerIndices.map(allOffers::get).take(60)
         if (candidates.isEmpty()) {
             showErrorDialog(id, text(activity, R.string.multi_cart_invalid, MultiCartPolicy.ValidationError.TOO_FEW.name))
             return
         }
+        val hasVerifiedOk = verifiedOkProducts.any { ok -> candidates.any { it.product.productId == ok } }
         var defaultCount = 0
         val checked = BooleanArray(candidates.size) { index ->
-            val clean = !MultiCartPolicy.isHighConflictSku(candidates[index].product.productId)
-            if (clean && defaultCount < 6) {
-                defaultCount += 1
-                true
-            } else {
+            val productId = candidates[index].product.productId
+            if (productId in failedProducts) {
                 false
+            } else if (hasVerifiedOk) {
+                productId in verifiedOkProducts
+            } else {
+                val clean = !MultiCartPolicy.isHighConflictSku(productId)
+                if (clean && defaultCount < 10) {
+                    defaultCount += 1
+                    true
+                } else {
+                    false
+                }
             }
         }
         val labels = candidates.map { offer ->
             val item = toMultiCartItem(offer)
             val offerTag = offer.details.offerId ?: offer.details.basePlanId
             val price = OfferPricing.formatCompactPrice(offer.phases, offer.isEft)
-            val riskTag = if (MultiCartPolicy.isHighConflictSku(offer.product.productId)) "/GATED" else "/SAFE"
+            val statusPrefix = when {
+                offer.product.productId in verifiedOkProducts -> "[OK] "
+                offer.product.productId in failedProducts -> "[BAD] "
+                else -> ""
+            }
+            val riskTag = when {
+                item.isOpenUnrestricted -> "/OPEN"
+                MultiCartPolicy.isHighConflictSku(offer.product.productId) -> "/GATED"
+                else -> "/SAFE"
+            }
             val recTag = item.recurringPeriod.ifBlank { "?" }
-            "${offer.product.productId} ($offerTag) | $price [$recTag$riskTag]"
+            "$statusPrefix${offer.product.productId} ($offerTag) | $price [$recTag$riskTag]"
         }.toTypedArray()
         AlertDialog.Builder(activity)
             .setTitle(text(activity, R.string.multi_cart_pick_title, candidates.size))
@@ -1154,7 +1241,17 @@ internal class BillingSession(activity: Activity) {
                 if (issue != null) {
                     showErrorDialog(id, text(activity, R.string.multi_cart_invalid, issue.name))
                 } else {
-                    checkActiveAndConfirmMultiCart(activity, id, orderedPicked, stage = "custom_multi_cart")
+                    checkActiveAndConfirmMultiCart(
+                        activity = activity,
+                        id = id,
+                        picked = orderedPicked,
+                        stage = stage,
+                        requireSameRecurring = true,
+                        allOffers = allOffers,
+                        targetRecurringPeriod = targetRecurringPeriod,
+                        verifiedOkProducts = verifiedOkProducts,
+                        failedProducts = failedProducts,
+                    )
                 }
             }
             .setNeutralButton(text(activity, R.string.action_seq_queue)) { _, _ ->
@@ -1210,11 +1307,12 @@ internal class BillingSession(activity: Activity) {
                             showErrorDialog(currentId, text(currentActivity, R.string.mega_cart_empty, accountSummary(currentActivity)))
                         } else {
                             checkActiveAndConfirmMultiCart(
-                                currentActivity,
-                                currentId,
-                                selected,
+                                activity = currentActivity,
+                                id = currentId,
+                                picked = selected,
                                 stage = stage,
                                 requireSameRecurring = true,
+                                allOffers = entries,
                             )
                         }
                     }
@@ -1232,6 +1330,10 @@ internal class BillingSession(activity: Activity) {
         picked: List<OfferEntry>,
         stage: String,
         requireSameRecurring: Boolean = true,
+        allOffers: List<OfferEntry> = picked,
+        targetRecurringPeriod: String? = null,
+        verifiedOkProducts: Set<String> = emptySet(),
+        failedProducts: Set<String> = emptySet(),
     ) {
         if (!isCurrent(id) || activity.isFinishing || activity.isDestroyed) return
         withReadyBilling(activity, id) { billing ->
@@ -1249,11 +1351,33 @@ internal class BillingSession(activity: Activity) {
                                 openPlaySubscriptions(currentActivity)
                             }
                             .setNegativeButton(text(currentActivity, R.string.action_new_anyway)) { _, _ ->
-                                if (isCurrent(id)) showMultiCartConfirmDialog(currentActivity, id, picked, stage, requireSameRecurring)
+                                if (isCurrent(id)) {
+                                    showMultiCartConfirmDialog(
+                                        activity = currentActivity,
+                                        id = id,
+                                        picked = picked,
+                                        stage = stage,
+                                        requireSameRecurring = requireSameRecurring,
+                                        allOffers = allOffers,
+                                        targetRecurringPeriod = targetRecurringPeriod,
+                                        verifiedOkProducts = verifiedOkProducts,
+                                        failedProducts = failedProducts,
+                                    )
+                                }
                             }
                             .show()
                     } else {
-                        showMultiCartConfirmDialog(currentActivity, id, picked, stage, requireSameRecurring)
+                        showMultiCartConfirmDialog(
+                            activity = currentActivity,
+                            id = id,
+                            picked = picked,
+                            stage = stage,
+                            requireSameRecurring = requireSameRecurring,
+                            allOffers = allOffers,
+                            targetRecurringPeriod = targetRecurringPeriod,
+                            verifiedOkProducts = verifiedOkProducts,
+                            failedProducts = failedProducts,
+                        )
                     }
                 }
             }
@@ -1266,6 +1390,10 @@ internal class BillingSession(activity: Activity) {
         picked: List<OfferEntry>,
         stage: String,
         requireSameRecurring: Boolean,
+        allOffers: List<OfferEntry> = picked,
+        targetRecurringPeriod: String? = null,
+        verifiedOkProducts: Set<String> = emptySet(),
+        failedProducts: Set<String> = emptySet(),
     ) {
         val items = picked.map(::toMultiCartItem)
         val recurringLabel = items.mapNotNull { it.recurringPeriod.takeIf(String::isNotEmpty) }.distinct().joinToString("/").ifEmpty { "?" }
@@ -1288,10 +1416,23 @@ internal class BillingSession(activity: Activity) {
             .setTitle(text(activity, R.string.multi_cart_title, picked.size))
             .setMessage(message)
         if (unsupportedRegion != null) {
-            val longestIdx = MultiCartPolicy.longestOfferIndex(items).coerceAtLeast(0)
-            val singleLongest = picked[longestIdx]
             builder
-                .setPositiveButton(text(activity, R.string.action_seq_queue)) { _, _ ->
+                .setPositiveButton(text(activity, R.string.action_checkout_anyway)) { _, _ ->
+                    if (isCurrent(id)) {
+                        refreshAndLaunchMultiCart(
+                            activity = activity,
+                            id = id,
+                            reviewedOffers = picked,
+                            stage = stage,
+                            requireSameRecurring = requireSameRecurring,
+                            allOffers = allOffers,
+                            targetRecurringPeriod = targetRecurringPeriod,
+                            verifiedOkProducts = verifiedOkProducts,
+                            failedProducts = failedProducts,
+                        )
+                    }
+                }
+                .setNeutralButton(text(activity, R.string.action_seq_queue)) { _, _ ->
                     if (isCurrent(id)) {
                         launchSequentialQueueFromOffers(
                             activity = activity,
@@ -1301,24 +1442,46 @@ internal class BillingSession(activity: Activity) {
                         )
                     }
                 }
-                .setNeutralButton(text(activity, R.string.action_test_single_longest)) { _, _ ->
-                    if (isCurrent(id)) refreshAndLaunchMultiCart(activity, id, listOf(singleLongest), "${stage}_single", requireSameRecurring = false)
-                }
-                .setNegativeButton(text(activity, R.string.action_checkout_anyway)) { _, _ ->
-                    if (isCurrent(id)) refreshAndLaunchMultiCart(activity, id, picked, stage, requireSameRecurring)
+                .setNegativeButton(text(activity, R.string.action_edit_cart)) { _, _ ->
+                    if (isCurrent(id)) {
+                        showMultiCartPicker(
+                            activity = activity,
+                            id = id,
+                            allOffers = allOffers,
+                            stage = stage,
+                            targetRecurringPeriod = targetRecurringPeriod,
+                            verifiedOkProducts = verifiedOkProducts,
+                            failedProducts = failedProducts,
+                        )
+                    }
                 }
         } else {
             builder
                 .setPositiveButton(text(activity, R.string.action_checkout)) { _, _ ->
-                    if (isCurrent(id)) refreshAndLaunchMultiCart(activity, id, picked, stage, requireSameRecurring)
-                }
-                .setNeutralButton(text(activity, R.string.action_seq_queue)) { _, _ ->
                     if (isCurrent(id)) {
-                        launchSequentialQueueFromOffers(
+                        refreshAndLaunchMultiCart(
                             activity = activity,
                             id = id,
-                            title = text(activity, R.string.action_seq_queue),
-                            offers = picked,
+                            reviewedOffers = picked,
+                            stage = stage,
+                            requireSameRecurring = requireSameRecurring,
+                            allOffers = allOffers,
+                            targetRecurringPeriod = targetRecurringPeriod,
+                            verifiedOkProducts = verifiedOkProducts,
+                            failedProducts = failedProducts,
+                        )
+                    }
+                }
+                .setNeutralButton(text(activity, R.string.action_edit_cart)) { _, _ ->
+                    if (isCurrent(id)) {
+                        showMultiCartPicker(
+                            activity = activity,
+                            id = id,
+                            allOffers = allOffers,
+                            stage = stage,
+                            targetRecurringPeriod = targetRecurringPeriod,
+                            verifiedOkProducts = verifiedOkProducts,
+                            failedProducts = failedProducts,
                         )
                     }
                 }
@@ -1333,6 +1496,10 @@ internal class BillingSession(activity: Activity) {
         reviewedOffers: List<OfferEntry>,
         stage: String,
         requireSameRecurring: Boolean,
+        allOffers: List<OfferEntry> = reviewedOffers,
+        targetRecurringPeriod: String? = null,
+        verifiedOkProducts: Set<String> = emptySet(),
+        failedProducts: Set<String> = emptySet(),
     ) {
         if (!isCurrent(id) || activity.isFinishing || activity.isDestroyed) return
         val reviewedItems = reviewedOffers.map(::toMultiCartItem)
@@ -1389,13 +1556,17 @@ internal class BillingSession(activity: Activity) {
                                     .setPositiveButton(text(currentActivity, R.string.action_continue_remaining, matchedOffers.size)) { _, _ ->
                                         if (isCurrent(id)) {
                                             launchVerifiedMultiCart(
-                                                currentActivity,
-                                                billing,
-                                                id,
-                                                matchedOffers,
-                                                stage,
-                                                requireSameRecurring,
-                                                rules,
+                                                activity = currentActivity,
+                                                billing = billing,
+                                                id = id,
+                                                matchedOffers = matchedOffers,
+                                                stage = stage,
+                                                requireSameRecurring = requireSameRecurring,
+                                                rules = rules,
+                                                allOffers = allOffers,
+                                                targetRecurringPeriod = targetRecurringPeriod,
+                                                verifiedOkProducts = verifiedOkProducts,
+                                                failedProducts = failedProducts + changedProducts,
                                             )
                                         }
                                     }
@@ -1423,17 +1594,53 @@ internal class BillingSession(activity: Activity) {
                                             }
                                             .setNegativeButton(text(activeActivity, R.string.action_new_anyway)) { _, _ ->
                                                 if (isCurrent(id)) {
-                                                    launchVerifiedMultiCart(activeActivity, billing, id, matchedOffers, stage, requireSameRecurring, rules)
+                                                    launchVerifiedMultiCart(
+                                                        activity = activeActivity,
+                                                        billing = billing,
+                                                        id = id,
+                                                        matchedOffers = matchedOffers,
+                                                        stage = stage,
+                                                        requireSameRecurring = requireSameRecurring,
+                                                        rules = rules,
+                                                        allOffers = allOffers,
+                                                        targetRecurringPeriod = targetRecurringPeriod,
+                                                        verifiedOkProducts = verifiedOkProducts,
+                                                        failedProducts = failedProducts,
+                                                    )
                                                 }
                                             }
                                             .show()
                                     } else {
-                                        launchVerifiedMultiCart(activeActivity, billing, id, matchedOffers, stage, requireSameRecurring, rules)
+                                        launchVerifiedMultiCart(
+                                            activity = activeActivity,
+                                            billing = billing,
+                                            id = id,
+                                            matchedOffers = matchedOffers,
+                                            stage = stage,
+                                            requireSameRecurring = requireSameRecurring,
+                                            rules = rules,
+                                            allOffers = allOffers,
+                                            targetRecurringPeriod = targetRecurringPeriod,
+                                            verifiedOkProducts = verifiedOkProducts,
+                                            failedProducts = failedProducts,
+                                        )
                                     }
                                 }
                             }
                         } else {
-                            launchVerifiedMultiCart(currentActivity, billing, id, matchedOffers, stage, requireSameRecurring, rules)
+                            launchVerifiedMultiCart(
+                                activity = currentActivity,
+                                billing = billing,
+                                id = id,
+                                matchedOffers = matchedOffers,
+                                stage = stage,
+                                requireSameRecurring = requireSameRecurring,
+                                rules = rules,
+                                allOffers = allOffers,
+                                targetRecurringPeriod = targetRecurringPeriod,
+                                verifiedOkProducts = verifiedOkProducts,
+                                failedProducts = failedProducts,
+                            )
                         }
                     }
                 }
@@ -1452,6 +1659,10 @@ internal class BillingSession(activity: Activity) {
         stage: String,
         requireSameRecurring: Boolean,
         rules: MultiCartPolicy.Rules,
+        allOffers: List<OfferEntry> = matchedOffers,
+        targetRecurringPeriod: String? = null,
+        verifiedOkProducts: Set<String> = emptySet(),
+        failedProducts: Set<String> = emptySet(),
     ) {
         if (!isCurrent(id) || activity.isFinishing || activity.isDestroyed) return
         val freshItems = matchedOffers.map(::toMultiCartItem)
@@ -1488,6 +1699,10 @@ internal class BillingSession(activity: Activity) {
                 offers = matchedOffers,
                 stage = stage,
                 requireSameRecurring = requireSameRecurring,
+                allOffers = allOffers,
+                targetRecurringPeriod = targetRecurringPeriod,
+                verifiedOkProducts = verifiedOkProducts,
+                failedProducts = failedProducts,
             )
             executeBillingFlow(
                 activity = activity,
@@ -2381,9 +2596,9 @@ internal class BillingSession(activity: Activity) {
         toastShort(R.string.status_querying_trial_stack)
         val querySkus = when {
             allTiers && includeRiskyLong -> (TrialStackPolicy.allTierCandidateSkus + TrialStackPolicy.extendedAllTierCandidateSkus).distinct()
-            allTiers -> TrialStackPolicy.safeAllTierCandidateSkus
-            includeRiskyLong -> TrialStackPolicy.candidateSkus
-            else -> TrialStackPolicy.safeProCandidateSkus
+            allTiers -> MultiCartPolicy.liveAllP1mTrialSkus
+            includeRiskyLong -> (TrialStackPolicy.liveAiPro18Skus + TrialStackPolicy.candidateSkus).distinct()
+            else -> TrialStackPolicy.liveAiPro18Skus
         }
 
         connectBilling(
@@ -2401,18 +2616,34 @@ internal class BillingSession(activity: Activity) {
                             buildOfferEntry(product, offer)
                         }
                     }
+                    val baseOnlySkus = products.mapNotNull { product ->
+                        val prodEntries = product.subscriptionOfferDetails.orEmpty().map { buildOfferEntry(product, it) }
+                        if (prodEntries.isNotEmpty() && prodEntries.none { it.isFreeIntro }) product.productId else null
+                    }
                     val rawCandidates = toTrialStackCandidates(entries)
                     onUi(currentId) { currentActivity ->
-                        lastTrialStackPartialNote = if (outcome.scanState == OfferScanState.PARTIAL) {
-                            text(
-                                currentActivity,
-                                R.string.scan_partial_warning,
-                                outcome.unfetchedProducts.size + outcome.failedBatchCount,
-                                outcome.formatIncompleteBreakdown(),
-                            )
-                        } else {
-                            null
+                        val noteParts = buildList {
+                            if (outcome.scanState == OfferScanState.PARTIAL) {
+                                add(
+                                    text(
+                                        currentActivity,
+                                        R.string.scan_partial_warning,
+                                        outcome.unfetchedProducts.size + outcome.failedBatchCount,
+                                        outcome.formatIncompleteBreakdown(),
+                                    ),
+                                )
+                            }
+                            if (baseOnlySkus.isNotEmpty()) {
+                                add(
+                                    text(
+                                        currentActivity,
+                                        R.string.stack_base_only_note,
+                                        baseOnlySkus.take(10).joinToString(", "),
+                                    ),
+                                )
+                            }
                         }
+                        lastTrialStackPartialNote = noteParts.joinToString("").ifEmpty { null }
                         showTrialStackGroups(
                             activity = currentActivity,
                             id = currentId,
@@ -3875,16 +4106,60 @@ internal class BillingSession(activity: Activity) {
             val offerTag = offer.details.offerId ?: offer.details.basePlanId
             "- ${offer.product.productId} ($offerTag)"
         }
+        if (responseCode == BillingClient.BillingResponseCode.USER_CANCELED) {
+            val updatedOk = failedCart.verifiedOkProducts + failedCart.offers.map { it.product.productId }
+            onUi(id) { activity ->
+                AlertDialog.Builder(activity)
+                    .setTitle(text(activity, R.string.stack_working_subset_title, failedCart.offers.size))
+                    .setMessage(
+                        text(
+                            activity,
+                            R.string.stack_working_subset_message,
+                            accountSummary(activity),
+                            failedCart.offers.size,
+                            skuLines,
+                        ),
+                    )
+                    .setPositiveButton(text(activity, R.string.action_back_to_picker)) { _, _ ->
+                        if (isCurrent(id)) {
+                            showMultiCartPicker(
+                                activity = activity,
+                                id = id,
+                                allOffers = failedCart.allOffers,
+                                stage = failedCart.stage,
+                                targetRecurringPeriod = failedCart.targetRecurringPeriod,
+                                verifiedOkProducts = updatedOk,
+                                failedProducts = failedCart.failedProducts,
+                            )
+                        }
+                    }
+                    .setNegativeButton(text(activity, R.string.action_close), null)
+                    .show()
+            }
+            return
+        }
+        val updatedFailed = if (failedCart.offers.size == 1) {
+            failedCart.failedProducts + failedCart.offers.first().product.productId
+        } else {
+            failedCart.failedProducts
+        }
         onUi(id) { activity ->
             val items = failedCart.offers.map(::toMultiCartItem)
-            val longestIdx = MultiCartPolicy.longestOfferIndex(items).coerceAtLeast(0)
-            val singleLongest = failedCart.offers[longestIdx]
+            val openOffers = MultiCartPolicy.openOnlyIndices(items).map(failedCart.offers::get)
             val cleanOffers = MultiCartPolicy.stripConflictIndices(items).map(failedCart.offers::get)
-            val pairOffers = MultiCartPolicy.minimalSafePairIndices(items).map(failedCart.offers::get)
-            val unsupportedRegion = TrialStackPolicy.multiLineUnsupportedRegion(
-                countryCode = cachedCountryCode ?: HookDiagnostics.currentBillingCountry(),
-                currencyCodes = items.map { it.currencyCode },
-            )
+            val halfCount = ((failedCart.offers.size + 1) / 2).coerceAtLeast(1)
+            val firstHalf = failedCart.offers.take(halfCount)
+            val remainingWithoutBad = if (failedCart.offers.size == 1) {
+                val filteredAll = failedCart.allOffers.filter { it.product.productId !in updatedFailed }
+                val remIndices = MultiCartPolicy.selectPickerIndices(
+                    items = filteredAll.map(::toMultiCartItem),
+                    includeRiskyLong = false,
+                    targetRecurringPeriod = failedCart.targetRecurringPeriod,
+                )
+                remIndices.map(filteredAll::get).take(18)
+            } else {
+                emptyList()
+            }
             val builder = AlertDialog.Builder(activity)
                 .setTitle(text(activity, R.string.stack_failure_title, codeLabel))
                 .setMessage(
@@ -3898,77 +4173,263 @@ internal class BillingSession(activity: Activity) {
                         skuLines,
                     ),
                 )
-            if (unsupportedRegion != null) {
-                builder
-                    .setPositiveButton(text(activity, R.string.action_seq_queue)) { _, _ ->
+            when {
+                failedCart.offers.size == 1 && remainingWithoutBad.isNotEmpty() -> {
+                    builder.setPositiveButton(text(activity, R.string.action_retry_without_bad, remainingWithoutBad.size)) { _, _ ->
                         if (isCurrent(id)) {
-                            launchSequentialQueueFromOffers(
+                            refreshAndLaunchMultiCart(
                                 activity = activity,
                                 id = id,
-                                title = text(activity, R.string.action_seq_queue),
-                                offers = failedCart.offers,
-                            )
-                        }
-                    }
-                    .setNeutralButton(text(activity, R.string.action_test_single_longest)) { _, _ ->
-                        if (isCurrent(id)) {
-                            refreshAndLaunchMultiCart(activity, id, listOf(singleLongest), "${failedCart.stage}_single", requireSameRecurring = false)
-                        }
-                    }
-                    .setNegativeButton(text(activity, R.string.action_test_safe_pair)) { _, _ ->
-                        if (isCurrent(id)) {
-                            refreshAndLaunchMultiCart(activity, id, pairOffers, "${failedCart.stage}_pair", failedCart.requireSameRecurring)
-                        }
-                    }
-            } else {
-                when {
-                    cleanOffers.size in 2 until failedCart.offers.size -> {
-                        builder.setPositiveButton(text(activity, R.string.action_drop_gated_skus, cleanOffers.size)) { _, _ ->
-                            if (isCurrent(id)) {
-                                refreshAndLaunchMultiCart(activity, id, cleanOffers, "${failedCart.stage}_clean", failedCart.requireSameRecurring)
-                            }
-                        }
-                    }
-
-                    failedCart.offers.size > 2 -> {
-                        builder.setPositiveButton(text(activity, R.string.action_test_safe_pair)) { _, _ ->
-                            if (isCurrent(id)) {
-                                refreshAndLaunchMultiCart(activity, id, pairOffers, "${failedCart.stage}_pair", failedCart.requireSameRecurring)
-                            }
-                        }
-                    }
-
-                    else -> {
-                        builder.setPositiveButton(text(activity, R.string.action_test_single_longest)) { _, _ ->
-                            if (isCurrent(id)) {
-                                refreshAndLaunchMultiCart(activity, id, listOf(singleLongest), "${failedCart.stage}_single", requireSameRecurring = false)
-                            }
-                        }
-                    }
-                }
-                if (failedCart.offers.size > 2) {
-                    val halfCount = ((failedCart.offers.size + 1) / 2).coerceAtLeast(1)
-                    builder.setNeutralButton(text(activity, R.string.action_bisect_first_half, halfCount)) { _, _ ->
-                        if (isCurrent(id)) {
-                            refreshAndLaunchMultiCart(activity, id, failedCart.offers.take(halfCount), "${failedCart.stage}_half", failedCart.requireSameRecurring)
-                        }
-                    }
-                } else {
-                    builder.setNeutralButton(text(activity, R.string.action_seq_queue)) { _, _ ->
-                        if (isCurrent(id)) {
-                            launchSequentialQueueFromOffers(
-                                activity = activity,
-                                id = id,
-                                title = text(activity, R.string.action_seq_queue),
-                                offers = failedCart.offers,
+                                reviewedOffers = remainingWithoutBad,
+                                stage = "${failedCart.stage}_nobad",
+                                requireSameRecurring = failedCart.requireSameRecurring,
+                                allOffers = failedCart.allOffers,
+                                targetRecurringPeriod = failedCart.targetRecurringPeriod,
+                                verifiedOkProducts = failedCart.verifiedOkProducts,
+                                failedProducts = updatedFailed,
                             )
                         }
                     }
                 }
-                builder.setNegativeButton(text(activity, R.string.action_close), null)
+
+                openOffers.size in 2 until failedCart.offers.size -> {
+                    builder.setPositiveButton(text(activity, R.string.action_try_open_only, openOffers.size)) { _, _ ->
+                        if (isCurrent(id)) {
+                            refreshAndLaunchMultiCart(
+                                activity = activity,
+                                id = id,
+                                reviewedOffers = openOffers,
+                                stage = "${failedCart.stage}_open",
+                                requireSameRecurring = failedCart.requireSameRecurring,
+                                allOffers = failedCart.allOffers,
+                                targetRecurringPeriod = failedCart.targetRecurringPeriod,
+                                verifiedOkProducts = failedCart.verifiedOkProducts,
+                                failedProducts = updatedFailed,
+                            )
+                        }
+                    }
+                }
+
+                cleanOffers.size in 2 until failedCart.offers.size -> {
+                    builder.setPositiveButton(text(activity, R.string.action_drop_gated_skus, cleanOffers.size)) { _, _ ->
+                        if (isCurrent(id)) {
+                            refreshAndLaunchMultiCart(
+                                activity = activity,
+                                id = id,
+                                reviewedOffers = cleanOffers,
+                                stage = "${failedCart.stage}_clean",
+                                requireSameRecurring = failedCart.requireSameRecurring,
+                                allOffers = failedCart.allOffers,
+                                targetRecurringPeriod = failedCart.targetRecurringPeriod,
+                                verifiedOkProducts = failedCart.verifiedOkProducts,
+                                failedProducts = updatedFailed,
+                            )
+                        }
+                    }
+                }
+
+                failedCart.offers.size >= 2 -> {
+                    builder.setPositiveButton(text(activity, R.string.action_bisect_first_half, firstHalf.size)) { _, _ ->
+                        if (isCurrent(id)) {
+                            refreshAndLaunchMultiCart(
+                                activity = activity,
+                                id = id,
+                                reviewedOffers = firstHalf,
+                                stage = "${failedCart.stage}_half1",
+                                requireSameRecurring = failedCart.requireSameRecurring,
+                                allOffers = failedCart.allOffers,
+                                targetRecurringPeriod = failedCart.targetRecurringPeriod,
+                                verifiedOkProducts = failedCart.verifiedOkProducts,
+                                failedProducts = updatedFailed,
+                            )
+                        }
+                    }
+                }
+
+                else -> {
+                    builder.setPositiveButton(text(activity, R.string.action_back_to_picker)) { _, _ ->
+                        if (isCurrent(id)) {
+                            showMultiCartPicker(
+                                activity = activity,
+                                id = id,
+                                allOffers = failedCart.allOffers,
+                                stage = failedCart.stage,
+                                targetRecurringPeriod = failedCart.targetRecurringPeriod,
+                                verifiedOkProducts = failedCart.verifiedOkProducts,
+                                failedProducts = updatedFailed,
+                            )
+                        }
+                    }
+                }
             }
-            builder.show()
+            builder
+                .setNeutralButton(text(activity, R.string.action_isolate_cart)) { _, _ ->
+                    if (isCurrent(id)) {
+                        showMultiCartIsolateDialog(activity, id, failedCart, updatedFailed)
+                    }
+                }
+                .setNegativeButton(text(activity, R.string.action_edit_cart)) { _, _ ->
+                    if (isCurrent(id)) {
+                        showMultiCartPicker(
+                            activity = activity,
+                            id = id,
+                            allOffers = failedCart.allOffers,
+                            stage = failedCart.stage,
+                            targetRecurringPeriod = failedCart.targetRecurringPeriod,
+                            verifiedOkProducts = failedCart.verifiedOkProducts,
+                            failedProducts = updatedFailed,
+                        )
+                    }
+                }
+                .show()
         }
+    }
+
+    private fun showMultiCartIsolateDialog(
+        activity: Activity,
+        id: Int,
+        failedCart: PendingMultiCart,
+        updatedFailed: Set<String>,
+    ) {
+        val items = failedCart.offers.map(::toMultiCartItem)
+        val openOffers = MultiCartPolicy.openOnlyIndices(items).map(failedCart.offers::get)
+        val cleanOffers = MultiCartPolicy.stripConflictIndices(items).map(failedCart.offers::get)
+        val halfCount = ((failedCart.offers.size + 1) / 2).coerceAtLeast(1)
+        val firstHalf = failedCart.offers.take(halfCount)
+        val secondHalf = MultiCartPolicy.secondHalfIndices(items).map(failedCart.offers::get)
+        val pairOffers = MultiCartPolicy.minimalSafePairIndices(items).map(failedCart.offers::get)
+        val longestIdx = MultiCartPolicy.longestOfferIndex(items).coerceAtLeast(0)
+        val singleLongest = failedCart.offers[longestIdx]
+
+        val actions = mutableListOf<Pair<String, () -> Unit>>()
+        if (openOffers.size in 1 until failedCart.offers.size) {
+            actions.add(
+                text(activity, R.string.action_try_open_only, openOffers.size) to {
+                    refreshAndLaunchMultiCart(
+                        activity = activity,
+                        id = id,
+                        reviewedOffers = openOffers,
+                        stage = "${failedCart.stage}_open",
+                        requireSameRecurring = failedCart.requireSameRecurring,
+                        allOffers = failedCart.allOffers,
+                        targetRecurringPeriod = failedCart.targetRecurringPeriod,
+                        verifiedOkProducts = failedCart.verifiedOkProducts,
+                        failedProducts = updatedFailed,
+                    )
+                },
+            )
+        }
+        if (cleanOffers.size in 1 until failedCart.offers.size) {
+            actions.add(
+                text(activity, R.string.action_drop_gated_skus, cleanOffers.size) to {
+                    refreshAndLaunchMultiCart(
+                        activity = activity,
+                        id = id,
+                        reviewedOffers = cleanOffers,
+                        stage = "${failedCart.stage}_clean",
+                        requireSameRecurring = failedCart.requireSameRecurring,
+                        allOffers = failedCart.allOffers,
+                        targetRecurringPeriod = failedCart.targetRecurringPeriod,
+                        verifiedOkProducts = failedCart.verifiedOkProducts,
+                        failedProducts = updatedFailed,
+                    )
+                },
+            )
+        }
+        if (failedCart.offers.size >= 2) {
+            actions.add(
+                text(activity, R.string.action_bisect_first_half, firstHalf.size) to {
+                    refreshAndLaunchMultiCart(
+                        activity = activity,
+                        id = id,
+                        reviewedOffers = firstHalf,
+                        stage = "${failedCart.stage}_half1",
+                        requireSameRecurring = failedCart.requireSameRecurring,
+                        allOffers = failedCart.allOffers,
+                        targetRecurringPeriod = failedCart.targetRecurringPeriod,
+                        verifiedOkProducts = failedCart.verifiedOkProducts,
+                        failedProducts = updatedFailed,
+                    )
+                },
+            )
+            actions.add(
+                text(activity, R.string.action_bisect_second_half, secondHalf.size) to {
+                    refreshAndLaunchMultiCart(
+                        activity = activity,
+                        id = id,
+                        reviewedOffers = secondHalf,
+                        stage = "${failedCart.stage}_half2",
+                        requireSameRecurring = failedCart.requireSameRecurring,
+                        allOffers = failedCart.allOffers,
+                        targetRecurringPeriod = failedCart.targetRecurringPeriod,
+                        verifiedOkProducts = failedCart.verifiedOkProducts,
+                        failedProducts = updatedFailed,
+                    )
+                },
+            )
+        }
+        if (failedCart.offers.size > 2) {
+            actions.add(
+                text(activity, R.string.action_test_safe_pair) to {
+                    refreshAndLaunchMultiCart(
+                        activity = activity,
+                        id = id,
+                        reviewedOffers = pairOffers,
+                        stage = "${failedCart.stage}_pair",
+                        requireSameRecurring = failedCart.requireSameRecurring,
+                        allOffers = failedCart.allOffers,
+                        targetRecurringPeriod = failedCart.targetRecurringPeriod,
+                        verifiedOkProducts = failedCart.verifiedOkProducts,
+                        failedProducts = updatedFailed,
+                    )
+                },
+            )
+        }
+        actions.add(
+            text(activity, R.string.action_test_single_longest) to {
+                refreshAndLaunchMultiCart(
+                    activity = activity,
+                    id = id,
+                    reviewedOffers = listOf(singleLongest),
+                    stage = "${failedCart.stage}_single",
+                    requireSameRecurring = false,
+                    allOffers = failedCart.allOffers,
+                    targetRecurringPeriod = failedCart.targetRecurringPeriod,
+                    verifiedOkProducts = failedCart.verifiedOkProducts,
+                    failedProducts = updatedFailed,
+                )
+            },
+        )
+        actions.add(
+            text(activity, R.string.action_edit_cart) to {
+                showMultiCartPicker(
+                    activity = activity,
+                    id = id,
+                    allOffers = failedCart.allOffers,
+                    stage = failedCart.stage,
+                    targetRecurringPeriod = failedCart.targetRecurringPeriod,
+                    verifiedOkProducts = failedCart.verifiedOkProducts,
+                    failedProducts = updatedFailed,
+                )
+            },
+        )
+        actions.add(
+            text(activity, R.string.action_seq_queue) to {
+                launchSequentialQueueFromOffers(
+                    activity = activity,
+                    id = id,
+                    title = text(activity, R.string.action_seq_queue),
+                    offers = failedCart.offers,
+                )
+            },
+        )
+        AlertDialog.Builder(activity)
+            .setTitle(text(activity, R.string.multi_cart_isolate_title))
+            .setItems(actions.map { it.first }.toTypedArray()) { _, which ->
+                if (isCurrent(id)) actions[which].second.invoke()
+            }
+            .setNegativeButton(text(activity, R.string.action_cancel), null)
+            .show()
     }
 
     private fun showSequentialStepFailureDialog(

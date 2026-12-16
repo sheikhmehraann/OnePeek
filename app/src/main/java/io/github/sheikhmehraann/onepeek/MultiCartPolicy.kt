@@ -9,6 +9,7 @@ internal data class MultiCartItem(
     val offerToken: String,
     val phases: List<OfferPhase>,
     val hasInstallmentPlan: Boolean = false,
+    val offerTags: List<String> = emptyList(),
 ) {
     val recurringPhase: OfferPhase?
         get() = phases.lastOrNull {
@@ -27,6 +28,25 @@ internal data class MultiCartItem(
 
     val firstPhaseMonths: Double
         get() = TrialStackPolicy.periodToMonths(phases.firstOrNull()?.billingPeriod)
+
+    /** True when a $0 offer has no promotional/EFT/OEM/student gate tags (highest Multi-SKU success rate). */
+    val isOpenUnrestricted: Boolean
+        get() {
+            if (!isFreeFirstPhase) return false
+            if ("student" in productId.lowercase()) return false
+            val candidate = TrialStackCandidate(
+                productId = productId,
+                offerId = offerId,
+                basePlanId = basePlanId,
+                offerToken = offerToken,
+                period = phases.firstOrNull()?.billingPeriod.orEmpty(),
+                firstPhaseAmountMicros = phases.firstOrNull()?.amountMicros ?: -1L,
+                months = firstPhaseMonths,
+                recurringPeriod = recurringPeriod,
+                offerTags = offerTags,
+            )
+            return TrialStackPolicy.isUnrestrictedFreeTrial(candidate)
+        }
 }
 
 /**
@@ -163,15 +183,107 @@ internal object MultiCartPolicy {
     private val oemNumberedSuffixRegex = Regex("\\.\\d{1,2}$")
 
     /**
+     * Verified LIVE Google AI Pro (5 TB) P1M free-trial SKUs from bear-sku + live 5-country dumps
+     * (excluding 15m/18m multi-line conflict SKUs): core EFTs + numbered OEM pools + winback.
+     */
+    val liveProP1mTrialSkus: List<String> = listOf(
+        "g1.2tb.ai.12months_eft",
+        "g1.2tb.ai.6months_eft",
+        "g1.2tb.ai.4months_eft",
+        "g1.2tb.ai.3months_eft",
+        "g1.play.2tb.ai",
+        "g1.2tb.ai.2months_eft",
+        "g1.2tb.ai.1month_eft",
+        "g1.2tb.ai.1month_eft.wb",
+        "g1.2tb.ai.subs_variant",
+        "g1.2tb.ai.12months_eft.1",
+        "g1.2tb.ai.12months_eft.2",
+        "g1.2tb.ai.12months_eft.3",
+        "g1.2tb.ai.12months_eft.4",
+        "g1.2tb.ai.6months_eft.1",
+        "g1.2tb.ai.6months_eft.2",
+        "g1.2tb.ai.6months_eft.3",
+        "g1.2tb.ai.4months_eft.2",
+        "g1.2tb.ai.3months_eft.1",
+        "g1.2tb.ai.3months_eft.2",
+        "g1.2tb.ai.3months_eft.3",
+        "g1.2tb.ai.3months_eft.22",
+        "g1.2tb.ai.2months_eft.2",
+    )
+
+    /**
+     * Complete verified LIVE P1M free-trial pool across all Google One tiers (AI Pro, AI Plus 2 TB,
+     * Helium 400 GB, 200 GB, 100 GB, 30 GB, YouTube Add-on) — 3 Play batches, zero dead guesses.
+     */
+    val liveAllP1mTrialSkus: List<String> = (
+        liveProP1mTrialSkus + listOf(
+            "g1.2tb.subs_variant",
+            "g1.2tb.1year_eft",
+            "g1.2tb.6months_eft",
+            "g1.2tb.3months_eft",
+            "g1.2tb.60days_eft",
+            "g1.2tb.1month_eft",
+            "g1.2tb.1month_eft.wb",
+            "g1.play.helium",
+            "g1.helium.m.3months_eft",
+            "g1.helium.1month_eft.wb",
+            "g1.play.helium.student",
+            "g1.200gb.1year_eft",
+            "g1.200gb.180days_eft",
+            "g1.200gb.3months_eft",
+            "g1.200gb.90days_eft",
+            "g1.200gb.1month_eft",
+            "g1.200gb.1month_eft.wb",
+            "g1.100gb.1year_eft",
+            "g1.100gb.9months_eft",
+            "g1.100gb.180days_eft",
+            "g1.100gb.3months_eft",
+            "g1.100gb.90days_eft",
+            "g1.100gb.2months_eft",
+            "g1.100gb.1month_eft",
+            "g1.100gb.1month_eft.wb",
+            "g1.30gb.1month_eft",
+            "g1.youtube_premium_individual_add_on",
+        )
+        ).distinct()
+
+    /**
+     * Complete verified LIVE P1Y Annual free-trial pool (17 SKUs = 1 single Play Billing batch):
+     * all share P1Y recurrence so they can be stacked together in a dedicated P1Y Multi-SKU cart.
+     */
+    val liveAllP1yTrialSkus: List<String> = listOf(
+        "g1.10tb.annual.1month_eft",
+        "g1.10tb.annual.1month_eft.wb",
+        "g1.2tb.ai.annual.1month_eft",
+        "g1.2tb.ai.annual.1month_eft.wb",
+        "g1.2tb.annual.3months_eft",
+        "g1.2tb.annual.1month_eft",
+        "g1.2tb.annual.1month_eft.wb",
+        "g1.helium.annual.1month_eft",
+        "g1.helium.annual.1month_eft.wb",
+        "g1.200gb.annual.3months_eft",
+        "g1.200gb.annual.1month_eft",
+        "g1.200gb.annual.1month_eft.wb",
+        "g1.100gb.annual.1year_eft",
+        "g1.100gb.annual.3months_eft",
+        "g1.100gb.annual.1month_eft",
+        "g1.100gb.annual.1month_eft.wb",
+        "g1.30gb.annual.1month_eft",
+    )
+
+    fun isOemNumberedSku(productId: String): Boolean = oemNumberedSuffixRegex.containsMatchIn(productId.trim().lowercase())
+
+    /**
      * Identifies SKUs that frequently poison Play multi-line carts (student SheerID gates,
      * subs_variant EFT chains, 15m/18m long trials, and OEM numbered .1..N pools).
      */
     fun isHighConflictSku(productId: String): Boolean {
         val low = productId.trim().lowercase()
+        if (low in TrialStackPolicy.verifiedLiveNumberedAiProSkus) return false
         return TrialStackPolicy.isHighConflictSku(low) ||
             low == TrialStackPolicy.P15M_PRODUCT_ID ||
             low == TrialStackPolicy.P18M_PRODUCT_ID ||
-            oemNumberedSuffixRegex.containsMatchIn(low)
+            isOemNumberedSku(low)
     }
 
     /**
@@ -186,13 +298,26 @@ internal object MultiCartPolicy {
             kotlin.math.abs(item.firstPhaseMonths - 18.0) >= 0.01
     }
 
+    /** Returns only open unrestricted ($0 with no promotional/EFT/OEM/student gate tags) indices. */
+    fun openOnlyIndices(items: List<MultiCartItem>): List<Int> = items.indices.filter { idx ->
+        items[idx].isOpenUnrestricted && !items[idx].hasInstallmentPlan
+    }
+
+    /** Returns the second half of [items] for binary-search poison-SKU isolation. */
+    fun secondHalfIndices(items: List<MultiCartItem>): List<Int> {
+        if (items.size <= 1) return items.indices.toList()
+        val start = (items.size / 2).coerceAtMost(items.lastIndex)
+        return (start until items.size).toList()
+    }
+
     /**
-     * Picks the 2 cleanest distinct SKUs (preferring shortest + longest non-conflict P1M free trials)
+     * Picks the 2 cleanest distinct SKUs (preferring open unrestricted shortest + longest free trials)
      * to isolate whether Google Play is rejecting a single poison SKU or blocking multi-line by region.
      */
     fun minimalSafePairIndices(items: List<MultiCartItem>): List<Int> {
         if (items.size <= 2) return items.indices.toList()
-        val clean = stripConflictIndices(items).ifEmpty { items.indices.toList() }
+        val open = openOnlyIndices(items)
+        val clean = if (open.size >= 2) open else stripConflictIndices(items).ifEmpty { items.indices.toList() }
         val sorted = clean.sortedWith(
             compareBy<Int> { if (items[it].isFreeFirstPhase) 0 else 1 }
                 .thenBy { items[it].firstPhaseMonths }
@@ -203,13 +328,15 @@ internal object MultiCartPolicy {
     }
 
     /**
-     * Builds a deduplicated (1 offer per productId), consistent-recurrence free-trial list
-     * for Custom Multi-SKU Cart picking so duplicate offers and mixed P1M/P1Y lines cannot
-     * break validation or poison checkout.
+     * Builds a deduplicated (1 best offer per productId), consistent-recurrence free-trial list
+     * for Multi-SKU Cart picking: prefers open unrestricted offers over gated EFT offers on the
+     * same SKU (e.g. g1.2tb.subs_variant 6months-eft over 3months-eft), supports both P1M and P1Y
+     * annual carts, and sorts OPEN -> SAFE -> GATED shortest-to-longest.
      */
     fun selectPickerIndices(
         items: List<MultiCartItem>,
         includeRiskyLong: Boolean = false,
+        targetRecurringPeriod: String? = null,
     ): List<Int> {
         val eligible = items.indices.filter { idx ->
             val item = items[idx]
@@ -228,10 +355,13 @@ internal object MultiCartPolicy {
                 (includeRiskyLong || !risky)
         }
         if (eligible.isEmpty()) return emptyList()
-        val targetRecurring = if (eligible.any { items[it].recurringPeriod == "P1M" }) {
-            "P1M"
-        } else {
-            eligible.groupBy { items[it].recurringPeriod }
+        val normalizedTarget = targetRecurringPeriod?.trim()?.uppercase().orEmpty()
+        val targetRecurring = when {
+            normalizedTarget.isNotEmpty() -> normalizedTarget
+
+            eligible.any { items[it].recurringPeriod == "P1M" } -> "P1M"
+
+            else -> eligible.groupBy { items[it].recurringPeriod }
                 .maxWithOrNull(
                     compareBy<Map.Entry<String, List<Int>>> { entry ->
                         entry.value.map { items[it].productId.lowercase() }.distinct().size
@@ -245,12 +375,23 @@ internal object MultiCartPolicy {
             val item = items[idx]
             if (targetRecurring.isNotEmpty() && item.recurringPeriod != targetRecurring) continue
             val key = item.productId.lowercase()
-            if (key !in bestByProduct) {
+            val prevIdx = bestByProduct[key]
+            if (prevIdx == null) {
                 bestByProduct[key] = idx
+            } else {
+                val prev = items[prevIdx]
+                if (item.isOpenUnrestricted && !prev.isOpenUnrestricted) {
+                    bestByProduct[key] = idx
+                } else if (item.isOpenUnrestricted == prev.isOpenUnrestricted &&
+                    item.firstPhaseMonths > prev.firstPhaseMonths
+                ) {
+                    bestByProduct[key] = idx
+                }
             }
         }
         return bestByProduct.values.sortedWith(
-            compareBy<Int> { if (isHighConflictSku(items[it].productId)) 1 else 0 }
+            compareBy<Int> { if (items[it].isOpenUnrestricted) 0 else 1 }
+                .thenBy { if (isHighConflictSku(items[it].productId)) 1 else 0 }
                 .thenBy { items[it].firstPhaseMonths }
                 .thenBy { items[it].productId.lowercase() },
         )

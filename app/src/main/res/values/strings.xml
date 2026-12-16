@@ -291,7 +291,7 @@
     <string name="action_change_mode">Mode (%1$s)</string>
     <string name="action_try_next_step">Try Next Step (%1$d/%2$d)</string>
     <string name="action_bisect_first_half">Try First Half (%1$d)</string>
-    <string name="multi_cart_failure_message">Account: %1$s\nPlay country: %2$s\n\nGoogle Play returned %3$s for this %4$d-SKU cart:\n%5$s\n\nOn IN/KR accounts, Play blocks multi-line subscription carts — tap Sequential Queue (IN) to stack these SKUs 1-by-1 with mode 5, or bisect the cart.</string>
+    <string name="multi_cart_failure_message">Account: %1$s\nPlay country: %2$s\n\nGoogle Play returned %3$s for this %4$d-SKU cart:\n%5$s\n\nEven when Multi-SKU works, 1 ineligible or used SKU rejects the entire cart. Use Isolate, Half Split, or Drop Gated to find working trials, or Sequential Queue (IN) if multi-line is blocked.</string>
     <string name="seq_step_failure_message">Account: %1$s\nPlay country: %2$s\nStep %3$d/%4$d: %5$s (%6$s)\nMode: %7$s\n\nGoogle Play returned %8$s.\n\nTry the next offer in the queue, switch replacement mode, or verify your active subscription token.</string>
     <string name="seq_queue_title">Sequential Stack Queue (%1$d steps)</string>
     <string name="seq_queue_empty">No eligible $0 free-trial offers were returned for %1$s on %2$s.\n\nTry India Trials + Add-ons, AI Pro OEM numbered EFT pools, or switch to a clean Google account.</string>
@@ -318,12 +318,24 @@
     <string name="action_try_mode5_anyway">Try mode=5 Anyway</string>
     <string name="menu_multi_sku_hub">Multi-SKU Cart (Safe &amp; Custom)</string>
     <string name="multi_sku_hub_title">Multi-SKU Free-Trial Cart</string>
-    <string name="multi_sku_hub_core_pro">Core Pro Multi-SKU Stack (17 clean SKUs, 1 batch)</string>
+    <string name="multi_sku_hub_core_pro">Live Google AI Pro Trials (18 P1M SKUs, 1 batch)</string>
     <string name="multi_sku_hub_safe_mega">Safe Cross-Tier Mega-Cart (1 per tier)</string>
-    <string name="multi_sku_hub_custom_all">Custom Multi-SKU Picker (All Tiers, deduped P1M)</string>
     <string name="multi_sku_hub_in_sequential">India / Korea Fallback: Same-SKU Sequential Chains</string>
     <string name="action_drop_gated_skus">Drop Gated SKUs (%1$d)</string>
     <string name="action_test_safe_pair">Test 2-SKU Pair</string>
     <string name="multi_cart_partial_refresh_message">Some selected SKUs are no longer eligible on fresh Play refresh: %1$s.\n\nContinue Multi-SKU checkout with the %2$d remaining verified SKUs?</string>
     <string name="multi_cart_existing_sub_block">Google Play shows an active Google One subscription on this account:\n%1$s\n\nPlay rejects Multi-SKU new-subscription carts while an existing Google One subscription is active. Switch to a clean account or use Sequential Same-SKU Stack.</string>
+    <string name="multi_sku_hub_live_p1m">All 49 Live P1M Trials (OPEN + Pro + OEM + Storage)</string>
+    <string name="multi_sku_hub_live_pro">All 22 Live AI Pro P1M Trials (Core + OEM .1..4 + .wb)</string>
+    <string name="multi_sku_hub_live_p1y">All 17 Live P1Y Annual Trials (10TB / 5TB / 1-Year, 1 batch)</string>
+    <string name="action_try_open_only">Try Open Only (%1$d)</string>
+    <string name="action_edit_cart">Edit / Remove SKUs</string>
+    <string name="action_bisect_second_half">Try Second Half (%1$d)</string>
+    <string name="multi_cart_isolate_title">Isolate Working Multi-SKU Trials</string>
+    <string name="action_isolate_cart">Isolate / Split</string>
+    <string name="action_retry_without_bad">Remove Failed &amp; Retry (%1$d)</string>
+    <string name="action_back_to_picker">Back to Picker</string>
+    <string name="stack_working_subset_title">Working Multi-SKU Subset Verified (%1$d)</string>
+    <string name="stack_working_subset_message">Account: %1$s\n\nGoogle Play accepted this %2$d-SKU Multi-SKU cart (you canceled the checkout sheet):\n%3$s\n\nAll %2$d SKUs are now marked [OK] in the picker so you can add more Google AI Pro trials or launch checkout.</string>
+    <string name="stack_base_only_note">\n\nBase-plan only (no $0 trial phase returned on this account): %1$s</string>
 </resources>

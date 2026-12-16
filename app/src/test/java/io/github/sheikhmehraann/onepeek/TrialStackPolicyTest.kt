@@ -491,4 +491,27 @@ class TrialStackPolicyTest {
         assertEquals("g1.youtube_premium_individual_add_on", activePinned[nextAddon].productId)
         assertEquals(2, TrialStackPolicy.nextDifferentProductIndex(chainsOnly, 0))
     }
+
+    @Test
+    fun liveAiProPoolsAreSingleBatchCleanAndMap10tbAnnualToAiPro() {
+        assertEquals(18, TrialStackPolicy.liveAiPro18Skus.size)
+        assertEquals(18, TrialStackPolicy.liveAiPro18Skus.distinct().size)
+        assertTrue("g1.2tb.ai.12months_eft.3" in TrialStackPolicy.liveAiPro18Skus)
+        assertTrue("g1.2tb.ai.1month_eft.wb" in TrialStackPolicy.liveAiPro18Skus)
+        assertFalse(TrialStackPolicy.P15M_PRODUCT_ID in TrialStackPolicy.liveAiPro18Skus)
+        assertFalse(TrialStackPolicy.P18M_PRODUCT_ID in TrialStackPolicy.liveAiPro18Skus)
+        assertEquals(4, TrialStackPolicy.liveAiProAnnualSkus.size)
+        assertEquals(TrialTierFamily.AI_PRO, TrialStackPolicy.tierFamilyOf("g1.10tb.annual.1month_eft"))
+        assertEquals(TrialTierFamily.AI_PRO, TrialStackPolicy.tierFamilyOf("g1.2tb.ai.annual.1month_eft"))
+
+        val aiProItems = listOf(
+            candidate("g1.2tb.ai.1month_eft", "P1M"),
+            candidate("g1.2tb.ai.12months_eft.3", "P1Y"),
+            candidate("g1.2tb.ai.subs_variant", "P1Y"),
+        )
+        assertEquals(
+            setOf("g1.2tb.ai.1month_eft", "g1.2tb.ai.12months_eft.3"),
+            TrialStackPolicy.liveAiProDefaultSelected(aiProItems),
+        )
+    }
 }

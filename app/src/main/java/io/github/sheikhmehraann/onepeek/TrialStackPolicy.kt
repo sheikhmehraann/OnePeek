@@ -214,6 +214,54 @@ internal object TrialStackPolicy {
     )
 
     /**
+     * Exact 18-SKU verified LIVE monthly (P1M) Google AI Pro (5 TB) free-trial pool
+     * (cross-checked against bear-sku live dump & mofyer 2026-12-09 verification).
+     * Fits in exactly 1 Play Billing batch (BATCH_SIZE=18) with zero dead placeholders
+     * and excludes 15m/18m risky long offers.
+     */
+    val liveAiPro18Skus: List<String> = listOf(
+        "g1.2tb.ai.1month_eft",
+        "g1.2tb.ai.1month_eft.wb",
+        "g1.2tb.ai.2months_eft",
+        "g1.2tb.ai.2months_eft.2",
+        "g1.play.2tb.ai",
+        "g1.2tb.ai.3months_eft",
+        "g1.2tb.ai.3months_eft.2",
+        "g1.2tb.ai.3months_eft.3",
+        "g1.2tb.ai.4months_eft",
+        "g1.2tb.ai.4months_eft.2",
+        "g1.2tb.ai.6months_eft",
+        "g1.2tb.ai.6months_eft.2",
+        "g1.2tb.ai.6months_eft.3",
+        "g1.2tb.ai.12months_eft",
+        "g1.2tb.ai.12months_eft.2",
+        "g1.2tb.ai.12months_eft.3",
+        "g1.2tb.ai.12months_eft.4",
+        "g1.2tb.ai.subs_variant",
+    )
+
+    /** Verified LIVE annual (P1Y) Google AI Pro (5 TB & 10 TB) free-trial SKUs. */
+    val liveAiProAnnualSkus: List<String> = listOf(
+        "g1.2tb.ai.annual.1month_eft",
+        "g1.2tb.ai.annual.1month_eft.wb",
+        "g1.10tb.annual.1month_eft",
+        "g1.10tb.annual.1month_eft.wb",
+    )
+
+    /** Verified live numbered AI Pro EFT SKUs that are safe for Multi-SKU carts. */
+    val verifiedLiveNumberedAiProSkus: Set<String> = setOf(
+        "g1.2tb.ai.2months_eft.2",
+        "g1.2tb.ai.3months_eft.2",
+        "g1.2tb.ai.3months_eft.3",
+        "g1.2tb.ai.4months_eft.2",
+        "g1.2tb.ai.6months_eft.2",
+        "g1.2tb.ai.6months_eft.3",
+        "g1.2tb.ai.12months_eft.2",
+        "g1.2tb.ai.12months_eft.3",
+        "g1.2tb.ai.12months_eft.4",
+    )
+
+    /**
      * Exact 17-SKU safe Google AI Pro trial query set matching hoangsvit/google-ai PR #147:
      * excludes 15m and 18m up front so they are never queried or bundled in a single-batch scan.
      */
@@ -321,7 +369,7 @@ internal object TrialStackPolicy {
                 "play.health" in low ->
                 TrialTierFamily.ADDON
 
-            ".ai" in low || "gemini" in low ->
+            ".ai" in low || "gemini" in low || low.startsWith("g1.10tb.") ->
                 TrialTierFamily.AI_PRO
 
             "2tb" in low ->
@@ -432,6 +480,11 @@ internal object TrialStackPolicy {
     fun withoutLongest(items: List<TrialStackCandidate>): Set<String> {
         if (items.size <= 1) return items.map { it.productId }.toSet()
         return items.dropLast(1).map { it.productId }.toSet()
+    }
+
+    fun liveAiProDefaultSelected(items: List<TrialStackCandidate>): Set<String> {
+        val clean = items.filterNot { isHighConflictSku(it.productId) || isRiskyLongOffer(it) }
+        return (clean.ifEmpty { items }).map { it.productId }.toSet()
     }
 
     fun nextShorterCandidate(
