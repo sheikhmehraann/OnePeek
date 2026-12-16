@@ -295,6 +295,50 @@ internal object MultiCartPolicy {
     }
 
     /**
+     * Builds a deduplicated 1-by-1 eligibility probe order across P1M and P1Y free-trial offers,
+     * placing highest-eligibility standard Google AI Pro trials first and winback (.wb) SKUs last.
+     */
+    fun orderForEligibilityProbe(items: List<MultiCartItem>): List<Int> {
+        val priorityIndex = TrialStackPolicy.liveAiProAllProbeSkus.withIndex().associate { (idx, sku) ->
+            sku.lowercase() to idx
+        }
+        val bestByProduct = LinkedHashMap<String, Int>()
+        for (idx in items.indices) {
+            val item = items[idx]
+            if (item.productId.isBlank() || item.offerToken.isBlank()) continue
+            if (item.phases.isEmpty() || !item.isFreeFirstPhase || item.hasInstallmentPlan) continue
+            if (item.firstPhaseMonths <= 0.0) continue
+            val key = item.productId.lowercase()
+            val prevIdx = bestByProduct[key]
+            if (prevIdx == null) {
+                bestByProduct[key] = idx
+            } else {
+                val prev = items[prevIdx]
+                if (item.isOpenUnrestricted && !prev.isOpenUnrestricted) {
+                    bestByProduct[key] = idx
+                } else if (item.isOpenUnrestricted == prev.isOpenUnrestricted &&
+                    item.firstPhaseMonths > prev.firstPhaseMonths
+                ) {
+                    bestByProduct[key] = idx
+                }
+            }
+        }
+        return bestByProduct.values.sortedWith(
+            compareBy<Int> { priorityIndex[items[it].productId.lowercase()] ?: Int.MAX_VALUE }
+                .thenBy { if (items[it].isOpenUnrestricted) 0 else 1 }
+                .thenBy {
+                    when {
+                        isWinbackSku(items[it].productId) -> 2
+                        isHighConflictSku(items[it].productId) -> 1
+                        else -> 0
+                    }
+                }
+                .thenBy { items[it].firstPhaseMonths }
+                .thenBy { items[it].productId.lowercase() },
+        )
+    }
+
+    /**
      * Returns indices in [items] after dropping high-conflict/gated SKUs and 15m/18m offers,
      * preserving shortest-to-longest multi-line ordering.
      */

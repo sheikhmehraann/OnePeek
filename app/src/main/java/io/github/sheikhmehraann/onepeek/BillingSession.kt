@@ -61,6 +61,7 @@ internal class BillingSession(activity: Activity) {
     private var pendingTrialStack: PendingTrialStack? = null
     private var pendingMultiCart: PendingMultiCart? = null
     private var pendingSequentialStack: PendingSequentialStack? = null
+    private var pendingEligibilityProbe: PendingEligibilityProbe? = null
     private var lastTrialStackPartialNote: String? = null
 
     @Volatile
@@ -92,6 +93,15 @@ internal class BillingSession(activity: Activity) {
         val requireSameRecurring: Boolean,
         val allOffers: List<OfferEntry> = offers,
         val targetRecurringPeriod: String? = null,
+        val verifiedOkProducts: Set<String> = emptySet(),
+        val failedProducts: Set<String> = emptySet(),
+    )
+
+    private data class PendingEligibilityProbe(
+        val queue: List<OfferEntry>,
+        val allOffers: List<OfferEntry>,
+        val stepIndex: Int,
+        val stage: String,
         val verifiedOkProducts: Set<String> = emptySet(),
         val failedProducts: Set<String> = emptySet(),
     )
@@ -292,6 +302,7 @@ internal class BillingSession(activity: Activity) {
     private fun showMultiSkuHub(activity: Activity) {
         if (closed || activity.isFinishing || activity.isDestroyed) return
         val entries = arrayOf(
+            text(activity, R.string.multi_sku_hub_probe_ai_pro),
             text(activity, R.string.multi_sku_hub_core_pro),
             text(activity, R.string.multi_sku_hub_live_pro),
             text(activity, R.string.multi_sku_hub_live_p1y),
@@ -303,37 +314,312 @@ internal class BillingSession(activity: Activity) {
             .setTitle(text(activity, R.string.multi_sku_hub_title))
             .setItems(entries) { _, index ->
                 when (index) {
-                    0 -> startCustomMultiCartScan(
+                    0 -> startAiProEligibilityProbe()
+
+                    1 -> startCustomMultiCartScan(
                         querySkus = TrialStackPolicy.liveAiPro18Skus,
                         stage = "live_ai_pro_18",
                         targetRecurringPeriod = "P1M",
                     )
 
-                    1 -> startCustomMultiCartScan(
+                    2 -> startCustomMultiCartScan(
                         querySkus = MultiCartPolicy.liveProP1mTrialSkus,
                         stage = "live_ai_pro_22",
                         targetRecurringPeriod = "P1M",
                     )
 
-                    2 -> startCustomMultiCartScan(
+                    3 -> startCustomMultiCartScan(
                         querySkus = MultiCartPolicy.liveAllP1yTrialSkus,
                         stage = "live_p1y_annual",
                         targetRecurringPeriod = "P1Y",
                     )
 
-                    3 -> startCustomMultiCartScan(
+                    4 -> startCustomMultiCartScan(
                         querySkus = MultiCartPolicy.liveAllP1mTrialSkus,
                         stage = "live_all_p1m",
                         targetRecurringPeriod = "P1M",
                     )
 
-                    4 -> startMegaCartFlow(safe = true)
+                    5 -> startMegaCartFlow(safe = true)
 
-                    5 -> showSequentialStackPicker(activity)
+                    6 -> showSequentialStackPicker(activity)
                 }
             }
             .setNegativeButton(text(activity, R.string.action_cancel), null)
             .show()
+    }
+
+    private fun startAiProEligibilityProbe() {
+        if (closed) return
+        val activity = activityRef.get() ?: return
+        if (activity.isFinishing || activity.isDestroyed) return
+        AccountHint.load(activity.applicationContext)
+        syncObservedAccount(activity)
+        AccountHint.setAutoInjectionSuppressed(false)
+        val currentId = startNewRequest()
+        toastShort(R.string.status_querying_trial_stack)
+        connectBilling(
+            activity = activity,
+            id = currentId,
+            autoReconnect = false,
+            fetchCountry = true,
+            onReady = { billing ->
+                querySingleBatchProducts(billing, currentId, TrialStackPolicy.liveAiProAllProbeSkus, "ai_pro_probe") { outcome ->
+                    if (outcome.scanState == OfferScanState.UNAVAILABLE) {
+                        onUi(currentId) { currentActivity ->
+                            showErrorDialog(
+                                currentId,
+                                text(currentActivity, R.string.error_scan_incomplete, outcome.formatIncompleteBreakdown()),
+                            )
+                        }
+                        return@querySingleBatchProducts
+                    }
+                    val entries = outcome.products.flatMap { product ->
+                        product.subscriptionOfferDetails.orEmpty().map { offer ->
+                            buildOfferEntry(product, offer)
+                        }
+                    }
+                    val orderedIndices = MultiCartPolicy.orderForEligibilityProbe(entries.map(::toMultiCartItem))
+                    val queue = orderedIndices.map(entries::get)
+                    onUi(currentId) { currentActivity ->
+                        if (queue.isEmpty()) {
+                            showErrorDialog(currentId, text(currentActivity, R.string.dialog_no_free_trials, accountSummary(currentActivity)))
+                        } else {
+                            launchEligibilityProbeStep(
+                                activity = currentActivity,
+                                id = currentId,
+                                probe = PendingEligibilityProbe(
+                                    queue = queue,
+                                    allOffers = entries,
+                                    stepIndex = 0,
+                                    stage = "ai_pro_probe",
+                                ),
+                            )
+                        }
+                    }
+                }
+            },
+            onConnectFailed = { code, message ->
+                showErrorDialog(currentId, text(activity, R.string.error_connect_failed, code, message))
+            },
+        )
+    }
+
+    private fun launchEligibilityProbeStep(
+        activity: Activity,
+        id: Int,
+        probe: PendingEligibilityProbe,
+    ) {
+        if (!isCurrent(id) || activity.isFinishing || activity.isDestroyed) return
+        val target = probe.queue.getOrNull(probe.stepIndex) ?: return
+        AccountHint.setAutoInjectionSuppressed(false)
+        toastShort(R.string.status_refreshing_offer)
+        connectBilling(
+            activity = activity,
+            id = id,
+            autoReconnect = false,
+            fetchCountry = false,
+            onReady = { billing ->
+                querySingleBatchProducts(billing, id, listOf(target.product.productId), "${probe.stage}_step") { outcome ->
+                    if (!isCurrent(id)) return@querySingleBatchProducts
+                    val targetItem = toMultiCartItem(target)
+                    val freshOffer = outcome.products
+                        .firstOrNull { it.productId == target.product.productId }
+                        ?.let { product ->
+                            product.subscriptionOfferDetails.orEmpty()
+                                .map { buildOfferEntry(product, it) }
+                                .firstOrNull { MultiCartPolicy.termsMatch(targetItem, toMultiCartItem(it)) }
+                        }
+                    onUi(id) { currentActivity ->
+                        if (freshOffer == null) {
+                            handleEligibilityProbeResult(
+                                id = id,
+                                responseCode = BillingClient.BillingResponseCode.ITEM_UNAVAILABLE,
+                                detail = "no \$0 offer on refresh",
+                                probe = probe,
+                            )
+                            return@onUi
+                        }
+                        if (!billing.isReady) {
+                            showErrorDialog(id, text(currentActivity, R.string.error_disconnected))
+                            return@onUi
+                        }
+                        try {
+                            val item = BillingFlowParams.ProductDetailsParams.newBuilder()
+                                .setProductDetails(freshOffer.product)
+                                .setOfferToken(freshOffer.details.offerToken)
+                                .build()
+                            val flowParams = BillingFlowParams.newBuilder()
+                                .setProductDetailsParamsList(listOf(item))
+                                .build()
+                            val offerTag = freshOffer.details.offerId ?: freshOffer.details.basePlanId
+                            recordLaunchTrace(
+                                flow = "${probe.stage}(${probe.stepIndex + 1}/${probe.queue.size})",
+                                itemsSummary = "${freshOffer.product.productId}[$offerTag]",
+                                mode = "new",
+                                currencies = listOf(freshOffer.currencyCode),
+                            )
+                            pendingEligibilityProbe = probe
+                            executeBillingFlow(
+                                activity = currentActivity,
+                                billing = billing,
+                                id = id,
+                                skuLabel = "${probe.stage}:${freshOffer.product.productId}",
+                                params = flowParams,
+                                expectedProducts = setOf(freshOffer.product.productId),
+                            )
+                        } catch (t: Throwable) {
+                            pendingEligibilityProbe = null
+                            awaitingCheckoutCallback = false
+                            Log.e(TAG, "Eligibility probe launch threw", t)
+                            showErrorDialog(id, text(currentActivity, R.string.error_checkout_exception, t.javaClass.simpleName))
+                        }
+                    }
+                }
+            },
+            onConnectFailed = { code, message ->
+                showErrorDialog(id, text(activity, R.string.error_connect_failed, code, message))
+            },
+        )
+    }
+
+    private fun handleEligibilityProbeResult(
+        id: Int,
+        responseCode: Int,
+        detail: String,
+        probe: PendingEligibilityProbe,
+    ) {
+        val currentOffer = probe.queue.getOrNull(probe.stepIndex) ?: return
+        val productId = currentOffer.product.productId
+        val offerTag = currentOffer.details.offerId ?: currentOffer.details.basePlanId
+        val isAccepted = responseCode == BillingClient.BillingResponseCode.USER_CANCELED
+        val updatedOk = if (isAccepted) probe.verifiedOkProducts + productId else probe.verifiedOkProducts
+        val updatedFailed = if (isAccepted) probe.failedProducts - productId else probe.failedProducts + productId
+        val nextIndex = probe.stepIndex + 1
+        val hasNext = nextIndex < probe.queue.size
+        val verifiedOffers = probe.queue.filter { it.product.productId in updatedOk }
+        val p1mVerified = verifiedOffers.filter { toMultiCartItem(it).recurringPeriod == "P1M" }
+        val stackableVerified = if (p1mVerified.isNotEmpty()) p1mVerified else verifiedOffers
+
+        onUi(id) { activity ->
+            val builder = AlertDialog.Builder(activity)
+            if (isAccepted) {
+                val okLines = verifiedOffers.joinToString("\n") {
+                    "- ${it.product.productId} (${it.details.offerId ?: it.details.basePlanId})"
+                }
+                builder
+                    .setTitle(text(activity, R.string.probe_step_ok_title, updatedOk.size))
+                    .setMessage(
+                        text(
+                            activity,
+                            R.string.probe_step_ok_message,
+                            productId,
+                            offerTag,
+                            updatedOk.size,
+                            okLines,
+                            probe.stepIndex + 1,
+                            probe.queue.size,
+                        ),
+                    )
+            } else {
+                val codeLabel = billingCodeLabel(responseCode)
+                val detailLine = if (detail.isNotBlank()) "$codeLabel ($detail)" else codeLabel
+                builder
+                    .setTitle(text(activity, R.string.probe_step_bad_title, probe.stepIndex + 1, probe.queue.size))
+                    .setMessage(
+                        text(
+                            activity,
+                            R.string.probe_step_bad_message,
+                            productId,
+                            offerTag,
+                            detailLine,
+                            updatedOk.size,
+                        ),
+                    )
+            }
+
+            if (hasNext) {
+                builder.setPositiveButton(text(activity, R.string.action_next_probe_sku, nextIndex + 1, probe.queue.size)) { _, _ ->
+                    if (isCurrent(id)) {
+                        launchEligibilityProbeStep(
+                            activity = activity,
+                            id = id,
+                            probe = probe.copy(
+                                stepIndex = nextIndex,
+                                verifiedOkProducts = updatedOk,
+                                failedProducts = updatedFailed,
+                            ),
+                        )
+                    }
+                }
+            } else if (stackableVerified.isNotEmpty()) {
+                builder.setPositiveButton(text(activity, R.string.action_stack_verified_ok, stackableVerified.size)) { _, _ ->
+                    if (isCurrent(id)) {
+                        val ordered = MultiCartPolicy.sortIndicesForMultiLine(stackableVerified.map(::toMultiCartItem))
+                            .map(stackableVerified::get)
+                        refreshAndLaunchMultiCart(
+                            activity = activity,
+                            id = id,
+                            reviewedOffers = ordered,
+                            stage = "${probe.stage}_ok",
+                            requireSameRecurring = true,
+                            allOffers = probe.allOffers,
+                            targetRecurringPeriod = toMultiCartItem(ordered.first()).recurringPeriod.ifBlank { null },
+                            verifiedOkProducts = updatedOk,
+                            failedProducts = updatedFailed,
+                        )
+                    }
+                }
+            } else {
+                builder.setPositiveButton(text(activity, R.string.action_back_to_picker)) { _, _ ->
+                    if (isCurrent(id)) {
+                        showMultiCartPicker(
+                            activity = activity,
+                            id = id,
+                            allOffers = probe.allOffers,
+                            stage = probe.stage,
+                            verifiedOkProducts = updatedOk,
+                            failedProducts = updatedFailed,
+                        )
+                    }
+                }
+            }
+
+            if (hasNext && stackableVerified.isNotEmpty()) {
+                builder.setNeutralButton(text(activity, R.string.action_stack_verified_ok, stackableVerified.size)) { _, _ ->
+                    if (isCurrent(id)) {
+                        val ordered = MultiCartPolicy.sortIndicesForMultiLine(stackableVerified.map(::toMultiCartItem))
+                            .map(stackableVerified::get)
+                        refreshAndLaunchMultiCart(
+                            activity = activity,
+                            id = id,
+                            reviewedOffers = ordered,
+                            stage = "${probe.stage}_ok",
+                            requireSameRecurring = true,
+                            allOffers = probe.allOffers,
+                            targetRecurringPeriod = toMultiCartItem(ordered.first()).recurringPeriod.ifBlank { null },
+                            verifiedOkProducts = updatedOk,
+                            failedProducts = updatedFailed,
+                        )
+                    }
+                }
+            } else {
+                builder.setNeutralButton(text(activity, R.string.action_edit_cart)) { _, _ ->
+                    if (isCurrent(id)) {
+                        showMultiCartPicker(
+                            activity = activity,
+                            id = id,
+                            allOffers = probe.allOffers,
+                            stage = probe.stage,
+                            verifiedOkProducts = updatedOk,
+                            failedProducts = updatedFailed,
+                        )
+                    }
+                }
+            }
+            builder.setNegativeButton(text(activity, R.string.action_close), null)
+            builder.show()
+        }
     }
 
     private fun startCustomMultiCartScan(
@@ -2389,9 +2675,13 @@ internal class BillingSession(activity: Activity) {
             pendingMultiCart = null
             val failedSeq = pendingSequentialStack
             pendingSequentialStack = null
+            val failedProbe = pendingEligibilityProbe
+            pendingEligibilityProbe = null
             val msgSuffix = result.debugMessage.trim().take(120).takeIf { it.isNotEmpty() }?.let { " ($it)" }.orEmpty()
             HookDiagnostics.recordLastCheckout("$skuLabel: launch_code=${result.responseCode}$msgSuffix")
             when {
+                failedProbe != null -> handleEligibilityProbeResult(id, result.responseCode, result.debugMessage, failedProbe)
+
                 failedStack != null -> showTrialStackFailureDialog(id, result.responseCode, result.debugMessage, failedStack)
 
                 failedCart != null -> showMultiCartFailureDialog(id, result.responseCode, result.debugMessage, failedCart)
@@ -4032,19 +4322,42 @@ internal class BillingSession(activity: Activity) {
                 }
 
                 failedCart.offers.size >= 2 -> {
-                    builder.setPositiveButton(text(activity, R.string.action_bisect_first_half, firstHalf.size)) { _, _ ->
-                        if (isCurrent(id)) {
-                            refreshAndLaunchMultiCart(
-                                activity = activity,
-                                id = id,
-                                reviewedOffers = firstHalf,
-                                stage = "${failedCart.stage}_half1",
-                                requireSameRecurring = failedCart.requireSameRecurring,
-                                allOffers = failedCart.allOffers,
-                                targetRecurringPeriod = failedCart.targetRecurringPeriod,
-                                verifiedOkProducts = failedCart.verifiedOkProducts,
-                                failedProducts = updatedFailed,
-                            )
+                    val isEligibilityError = "user_ineligible" in detail.lowercase() ||
+                        responseCode == BillingClient.BillingResponseCode.BILLING_UNAVAILABLE
+                    val probeQueue = MultiCartPolicy.orderForEligibilityProbe(failedCart.offers.map(::toMultiCartItem))
+                        .map(failedCart.offers::get)
+                    if (isEligibilityError && probeQueue.isNotEmpty()) {
+                        builder.setPositiveButton(text(activity, R.string.action_probe_one_by_one)) { _, _ ->
+                            if (isCurrent(id)) {
+                                launchEligibilityProbeStep(
+                                    activity = activity,
+                                    id = id,
+                                    probe = PendingEligibilityProbe(
+                                        queue = probeQueue,
+                                        allOffers = failedCart.allOffers,
+                                        stepIndex = 0,
+                                        stage = "${failedCart.stage}_probe",
+                                        verifiedOkProducts = failedCart.verifiedOkProducts,
+                                        failedProducts = updatedFailed,
+                                    ),
+                                )
+                            }
+                        }
+                    } else {
+                        builder.setPositiveButton(text(activity, R.string.action_bisect_first_half, firstHalf.size)) { _, _ ->
+                            if (isCurrent(id)) {
+                                refreshAndLaunchMultiCart(
+                                    activity = activity,
+                                    id = id,
+                                    reviewedOffers = firstHalf,
+                                    stage = "${failedCart.stage}_half1",
+                                    requireSameRecurring = failedCart.requireSameRecurring,
+                                    allOffers = failedCart.allOffers,
+                                    targetRecurringPeriod = failedCart.targetRecurringPeriod,
+                                    verifiedOkProducts = failedCart.verifiedOkProducts,
+                                    failedProducts = updatedFailed,
+                                )
+                            }
                         }
                     }
                 }
@@ -4105,6 +4418,27 @@ internal class BillingSession(activity: Activity) {
         val singleLongest = failedCart.offers[longestIdx]
 
         val actions = mutableListOf<Pair<String, () -> Unit>>()
+        val probeOrder = MultiCartPolicy.orderForEligibilityProbe(failedCart.allOffers.map(::toMultiCartItem))
+            .map(failedCart.allOffers::get)
+            .filter { it.product.productId !in updatedFailed }
+        if (probeOrder.isNotEmpty()) {
+            actions.add(
+                text(activity, R.string.action_probe_one_by_one) to {
+                    launchEligibilityProbeStep(
+                        activity = activity,
+                        id = id,
+                        probe = PendingEligibilityProbe(
+                            queue = probeOrder,
+                            allOffers = failedCart.allOffers,
+                            stepIndex = 0,
+                            stage = "${failedCart.stage}_probe",
+                            verifiedOkProducts = failedCart.verifiedOkProducts,
+                            failedProducts = updatedFailed,
+                        ),
+                    )
+                },
+            )
+        }
         if (openOffers.size in 1 until failedCart.offers.size) {
             actions.add(
                 text(activity, R.string.action_try_open_only, openOffers.size) to {
@@ -5005,6 +5339,7 @@ internal class BillingSession(activity: Activity) {
         pendingTrialStack = null
         pendingMultiCart = null
         pendingSequentialStack = null
+        pendingEligibilityProbe = null
         lastTrialStackPartialNote = null
         dismissProgressDialog()
         dismissCheckoutStatusDialog()
@@ -5232,9 +5567,12 @@ internal class BillingSession(activity: Activity) {
             pendingMultiCart = null
             val failedSeq = pendingSequentialStack
             pendingSequentialStack = null
+            val failedProbe = pendingEligibilityProbe
+            pendingEligibilityProbe = null
             val msgSuffix = debugMessage.trim().take(120).takeIf { it.isNotEmpty() }?.let { " ($it)" }.orEmpty()
             HookDiagnostics.recordLastCheckout("$sku: code=$responseCode$subSuffix$msgSuffix")
             when {
+                failedProbe != null -> handleEligibilityProbeResult(id, responseCode, detail, failedProbe)
                 failedStack != null -> showTrialStackFailureDialog(id, responseCode, detail, failedStack)
                 failedCart != null -> showMultiCartFailureDialog(id, responseCode, detail, failedCart)
                 failedSeq != null -> showSequentialStepFailureDialog(id, responseCode, detail, failedSeq)
@@ -5244,6 +5582,7 @@ internal class BillingSession(activity: Activity) {
         }
         pendingTrialStack = null
         pendingMultiCart = null
+        pendingEligibilityProbe = null
         val completedSeq = pendingSequentialStack
         pendingSequentialStack = null
         requestAccountStateSync()
@@ -5639,6 +5978,7 @@ internal class BillingSession(activity: Activity) {
         pendingTrialStack = null
         pendingMultiCart = null
         pendingSequentialStack = null
+        pendingEligibilityProbe = null
         lastTrialStackPartialNote = null
         lastLaunchedSku = null
         lastLaunchedProducts = emptySet()

@@ -178,5 +178,26 @@ class MultiCartPolicyTest {
         )
         val openIndices = MultiCartPolicy.openOnlyIndices(pickedItems)
         assertEquals(listOf("g1.2tb.3months_eft", "g1.2tb.subs_variant"), openIndices.map { pickedItems[it].productId })
+
+        val probeScan = listOf(
+            item("g1.2tb.ai.1month_eft.wb", offerId = "eft-1mo", firstPeriod = "P1M"),
+            item("g1.2tb.ai.12months_eft.3", offerId = "eft-12months", firstPeriod = "P1Y"),
+            item("g1.2tb.ai.annual.1month_eft", offerId = "freetrial", firstPeriod = "P4W3D", recurringPeriod = "P1Y"),
+            item("g1.play.2tb.ai", offerId = "eft-3mo", firstPeriod = "P3M"),
+            item("g1.2tb.ai.1month_eft", offerId = "eft-1month", firstPeriod = "P1M"),
+            item("g1.2tb.ai.subs_variant", offerId = "12months-eft", firstPeriod = "P1Y"),
+        )
+        val probeOrder = MultiCartPolicy.orderForEligibilityProbe(probeScan)
+        assertEquals(
+            listOf(
+                "g1.2tb.ai.1month_eft",
+                "g1.2tb.ai.annual.1month_eft",
+                "g1.play.2tb.ai",
+                "g1.2tb.ai.subs_variant",
+                "g1.2tb.ai.12months_eft.3",
+                "g1.2tb.ai.1month_eft.wb",
+            ),
+            probeOrder.map { probeScan[it].productId },
+        )
     }
 }

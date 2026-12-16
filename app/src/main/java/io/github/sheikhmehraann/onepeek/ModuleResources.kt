@@ -448,5 +448,13 @@ internal object ModuleResources {
         R.string.stack_working_subset_title to "Working Multi-SKU Subset Verified (%1\$d)",
         R.string.stack_working_subset_message to "Account: %1\$s\n\nGoogle Play accepted this %2\$d-SKU Multi-SKU cart (you canceled the checkout sheet):\n%3\$s\n\nAll %2\$d SKUs are now marked [OK] in the picker so you can add more Google AI Pro trials or launch checkout.",
         R.string.stack_base_only_note to "\n\nBase-plan only (no \$0 trial phase returned on this account): %1\$s",
+        R.string.multi_sku_hub_probe_ai_pro to "Find Working Google AI Pro Trials (1-by-1 Probe)",
+        R.string.action_probe_one_by_one to "Probe 1-by-1 (Find Working)",
+        R.string.action_next_probe_sku to "Next Trial (%1\$d/%2\$d)",
+        R.string.action_stack_verified_ok to "Checkout Working [OK] (%1\$d)",
+        R.string.probe_step_ok_title to "Working Trial Found (%1\$d [OK])",
+        R.string.probe_step_ok_message to "Google Play accepted %1\$s (%2\$s) and opened the \$0 checkout sheet.\n\nWorking [OK] so far (%3\$d):\n%4\$s\n\nProgress: %5\$d/%6\$d probed. Tap Next Trial to find more working Google AI Pro trials, or checkout your verified [OK] trials.",
+        R.string.probe_step_bad_title to "Ineligible / Rejected (%1\$d/%2\$d)",
+        R.string.probe_step_bad_message to "Google Play rejected %1\$s (%2\$s) with %3\$s.\n\nMarked [BAD]. Working [OK] so far: %4\$d.\n\nTap Next Trial to test the next Google AI Pro SKU.",
     )
 }
