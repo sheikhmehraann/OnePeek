@@ -158,6 +158,7 @@ internal class BillingSession(activity: Activity) {
         ULTRA_FREE_TRIALS,
         ULTRA_ALL,
         FREE_TRIALS,
+        ADDON_FREE_TRIALS,
         TRIALS_AND_PROMOS,
         ALL,
     }
@@ -246,15 +247,12 @@ internal class BillingSession(activity: Activity) {
         val ultraSkus = SkuCatalog.ultraScanSkus()
         val allSkus = SkuCatalog.allSkus()
         val entries = arrayOf(
-            text(activity, R.string.menu_quick_scan, quickSkus.size),
             text(activity, R.string.menu_india_scan, indiaSkus.size),
+            text(activity, R.string.menu_quick_scan, quickSkus.size),
             text(activity, R.string.menu_ultra_scan, ultraSkus.size),
             text(activity, R.string.menu_full_scan, allSkus.size),
             text(activity, R.string.menu_stack_trials),
             text(activity, R.string.menu_sequential_stack),
-            text(activity, R.string.menu_ultra_bundle),
-            text(activity, R.string.menu_pro_to_ultra),
-            text(activity, R.string.menu_plan_a),
             text(activity, R.string.menu_custom_sku),
             text(activity, R.string.menu_discovery_scan),
             text(activity, R.string.menu_account, accountSummary(activity)),
@@ -266,21 +264,18 @@ internal class BillingSession(activity: Activity) {
             .setTitle(text(activity, R.string.menu_title, BuildConfig.VERSION_NAME))
             .setItems(entries) { _, index ->
                 when (index) {
-                    0 -> scanSkus(quickSkus, text(activity, R.string.scan_label_quick))
-                    1 -> scanSkus(indiaSkus, text(activity, R.string.scan_label_india), FilterMode.TRIALS_AND_PROMOS)
-                    2 -> scanSkus(ultraSkus, text(activity, R.string.scan_label_ultra))
-                    3 -> scanSkus(allSkus, text(activity, R.string.scan_label_full))
+                    0 -> scanSkus(indiaSkus, text(activity, R.string.scan_label_india), FilterMode.FREE_TRIALS)
+                    1 -> scanSkus(quickSkus, text(activity, R.string.scan_label_quick), FilterMode.FREE_TRIALS)
+                    2 -> scanSkus(ultraSkus, text(activity, R.string.scan_label_ultra), FilterMode.FREE_TRIALS)
+                    3 -> scanSkus(allSkus, text(activity, R.string.scan_label_full), FilterMode.FREE_TRIALS)
                     4 -> startTrialStackFlow()
                     5 -> showSequentialStackPicker(activity)
-                    6 -> showUltraBundlePicker(activity)
-                    7 -> startProToUltraUpgrade()
-                    8 -> showPlanAMenu()
-                    9 -> showCustomSkuDialog(activity)
-                    10 -> showDiscoveryScanPicker(activity)
-                    11 -> showAccountPicker(activity, requestId, emptyList(), FilterMode.ALL, rescanOnSelect = false)
-                    12 -> queryActiveSubscriptions()
-                    13 -> showPaymentsGuide(activity)
-                    14 -> showDiagnostics()
+                    6 -> showCustomSkuDialog(activity)
+                    7 -> showDiscoveryScanPicker(activity)
+                    8 -> showAccountPicker(activity, requestId, emptyList(), FilterMode.FREE_TRIALS, rescanOnSelect = false)
+                    9 -> queryActiveSubscriptions()
+                    10 -> showPaymentsGuide(activity)
+                    11 -> showDiagnostics()
                 }
             }
             .setNegativeButton(text(activity, R.string.action_close), null)
@@ -911,70 +906,68 @@ internal class BillingSession(activity: Activity) {
 
     private fun defaultFilterMode(offers: List<OfferEntry>): FilterMode = when {
         offers.any { it.isUltra && it.isFreeIntro } -> FilterMode.ULTRA_FREE_TRIALS
-        offers.any { it.isFreeIntro } -> FilterMode.FREE_TRIALS
-        offers.any { it.isPromoOrTrial } -> FilterMode.TRIALS_AND_PROMOS
-        offers.any { it.isUltra } -> FilterMode.ULTRA_ALL
-        else -> FilterMode.ALL
+        else -> FilterMode.FREE_TRIALS
     }
 
     private fun filterOffers(allOffers: List<OfferEntry>, mode: FilterMode): List<OfferEntry> = when (mode) {
         FilterMode.ULTRA_FREE_TRIALS -> allOffers.filter { it.isUltra && it.isFreeIntro }
-        FilterMode.ULTRA_ALL -> allOffers.filter { it.isUltra }
+        FilterMode.ULTRA_ALL -> allOffers.filter { it.isUltra && it.isFreeIntro }
         FilterMode.FREE_TRIALS -> allOffers.filter { it.isFreeIntro }
-        FilterMode.TRIALS_AND_PROMOS -> allOffers.filter { it.isPromoOrTrial }
-        FilterMode.ALL -> allOffers
+        FilterMode.ADDON_FREE_TRIALS -> allOffers.filter { it.isFreeIntro && it.category == SkuCategory.ADDON }
+        FilterMode.TRIALS_AND_PROMOS -> allOffers.filter { it.isFreeIntro }
+        FilterMode.ALL -> allOffers.filter { it.isFreeIntro }
     }
 
     private fun showOfferList(activity: Activity, id: Int, allOffers: List<OfferEntry>, mode: FilterMode) {
-        if (allOffers.isEmpty()) {
+        val freeTrialsOnly = allOffers.filter { it.isFreeIntro }
+        if (freeTrialsOnly.isEmpty()) {
+            val emptyRes = if (allOffers.isEmpty()) R.string.dialog_offers_empty else R.string.dialog_no_free_trials
             AlertDialog.Builder(activity)
                 .setTitle(text(activity, R.string.dialog_offers_title))
-                .setMessage(text(activity, R.string.dialog_offers_empty, accountSummary(activity)))
-                .setPositiveButton(text(activity, R.string.action_account)) { _, _ ->
-                    if (isCurrent(id)) showAccountPicker(activity, id, allOffers, mode, rescanOnSelect = true)
+                .setMessage(text(activity, emptyRes, accountSummary(activity)))
+                .setPositiveButton(text(activity, R.string.action_india_scan)) { _, _ ->
+                    if (isCurrent(id)) scanSkus(SkuCatalog.indiaScanSkus(), text(activity, R.string.scan_label_india), FilterMode.FREE_TRIALS)
                 }
-                .setNeutralButton(text(activity, R.string.action_diagnostics)) { _, _ ->
-                    showDiagnostics()
+                .setNeutralButton(text(activity, R.string.action_account)) { _, _ ->
+                    if (isCurrent(id)) showAccountPicker(activity, id, freeTrialsOnly, FilterMode.FREE_TRIALS, rescanOnSelect = true)
                 }
-                .setNegativeButton(text(activity, R.string.action_ok), null)
+                .setNegativeButton(text(activity, R.string.action_close), null)
                 .show()
             return
         }
 
-        val filtered = filterOffers(allOffers, mode)
-        val effectiveMode = if (filtered.isNotEmpty()) mode else FilterMode.ALL
-        val visible = if (filtered.isNotEmpty()) filtered else allOffers
+        val filtered = filterOffers(freeTrialsOnly, mode)
+        val effectiveMode = if (filtered.isNotEmpty()) mode else FilterMode.FREE_TRIALS
+        val visible = if (filtered.isNotEmpty()) filtered else freeTrialsOnly
         val observed = SkuCatalog.observedCount()
         val liveSuffix = if (observed > 0) text(activity, R.string.title_live_suffix, observed) else ""
-        val currency = allOffers.firstNotNullOfOrNull { it.currencyCode.takeIf(String::isNotEmpty) }.orEmpty()
+        val currency = freeTrialsOnly.firstNotNullOfOrNull { it.currencyCode.takeIf(String::isNotEmpty) }.orEmpty()
         val currencySuffix = if (currency.isNotEmpty()) " | $currency" else ""
         val suffix = currencySuffix + liveSuffix
 
         val title = when (effectiveMode) {
-            FilterMode.ULTRA_FREE_TRIALS -> text(activity, R.string.dialog_ultra_trials_count, visible.size, allOffers.size) + suffix
-            FilterMode.ULTRA_ALL -> text(activity, R.string.dialog_ultra_all_count, visible.size, allOffers.size) + suffix
-            FilterMode.FREE_TRIALS -> text(activity, R.string.dialog_trials_count, visible.size, allOffers.size) + suffix
-            FilterMode.TRIALS_AND_PROMOS -> text(activity, R.string.dialog_promos_count, visible.size, allOffers.size) + suffix
-            FilterMode.ALL -> text(activity, R.string.dialog_all_count, allOffers.size, allOffers.count { it.isFreeIntro }) + suffix
+            FilterMode.ULTRA_FREE_TRIALS -> text(activity, R.string.dialog_ultra_trials_count, visible.size, freeTrialsOnly.size) + suffix
+            FilterMode.ADDON_FREE_TRIALS -> text(activity, R.string.dialog_addon_trials_count, visible.size, freeTrialsOnly.size) + suffix
+            else -> text(activity, R.string.dialog_trials_count, visible.size, freeTrialsOnly.size) + suffix
         }
 
-        val rawStackCandidates = toTrialStackCandidates(allOffers)
+        val rawStackCandidates = toTrialStackCandidates(freeTrialsOnly)
         val stackGroups = TrialStackPolicy.partitionByFamily(rawStackCandidates)
         val dialogBuilder = AlertDialog.Builder(activity)
             .setTitle(title)
             .setItems(visible.map { it.rowLabel(activity) }.toTypedArray()) { _, index ->
                 if (isCurrent(id)) {
-                    showOfferDetail(activity, id, visible[index], allOffers, effectiveMode)
+                    showOfferDetail(activity, id, visible[index], freeTrialsOnly, effectiveMode)
                 }
             }
             .setPositiveButton(text(activity, R.string.action_filter)) { _, _ ->
-                if (isCurrent(id)) showFilterPicker(activity, id, allOffers, effectiveMode)
+                if (isCurrent(id)) showFilterPicker(activity, id, freeTrialsOnly, effectiveMode)
             }
             .setNegativeButton(text(activity, R.string.action_close), null)
         if (stackGroups.any { it.selection.included.size >= 2 }) {
             dialogBuilder.setNeutralButton(text(activity, R.string.action_stack_trials)) { _, _ ->
                 if (isCurrent(id)) {
-                    val productMap = allOffers.associate { it.product.productId to it.product }
+                    val productMap = freeTrialsOnly.associate { it.product.productId to it.product }
                     showTrialStackGroups(
                         activity = activity,
                         id = id,
@@ -982,7 +975,7 @@ internal class BillingSession(activity: Activity) {
                         rawCandidates = rawStackCandidates,
                         includeRiskyLong = false,
                     ) {
-                        scanSkus(SkuCatalog.quickSkus(), text(activity, R.string.scan_label_quick))
+                        scanSkus(SkuCatalog.indiaScanSkus(), text(activity, R.string.scan_label_india), FilterMode.FREE_TRIALS)
                     }
                 }
             }
@@ -995,48 +988,44 @@ internal class BillingSession(activity: Activity) {
     }
 
     private fun showFilterPicker(activity: Activity, id: Int, allOffers: List<OfferEntry>, current: FilterMode) {
-        val ultraFreeCount = allOffers.count { it.isUltra && it.isFreeIntro }
-        val ultraAllCount = allOffers.count { it.isUltra }
-        val trialCount = allOffers.count { it.isFreeIntro }
-        val promoCount = allOffers.count { it.isPromoOrTrial }
+        val freeTrialsOnly = allOffers.filter { it.isFreeIntro }
+        val ultraFreeCount = freeTrialsOnly.count { it.isUltra }
+        val addonFreeCount = freeTrialsOnly.count { it.category == SkuCategory.ADDON }
+        val trialCount = freeTrialsOnly.size
         val modes = listOf(
-            FilterMode.ULTRA_FREE_TRIALS,
-            FilterMode.ULTRA_ALL,
             FilterMode.FREE_TRIALS,
-            FilterMode.TRIALS_AND_PROMOS,
-            FilterMode.ALL,
+            FilterMode.ADDON_FREE_TRIALS,
+            FilterMode.ULTRA_FREE_TRIALS,
         )
         val labels = arrayOf(
-            text(activity, R.string.filter_ultra_free_trials, ultraFreeCount),
-            text(activity, R.string.filter_ultra_all, ultraAllCount),
             text(activity, R.string.filter_free_trials, trialCount),
-            text(activity, R.string.filter_trials_and_promos, promoCount),
-            text(activity, R.string.filter_all_offers, allOffers.size),
+            text(activity, R.string.filter_addon_free_trials, addonFreeCount),
+            text(activity, R.string.filter_ultra_free_trials, ultraFreeCount),
         )
         AlertDialog.Builder(activity)
             .setTitle(text(activity, R.string.dialog_filter_title))
-            .setSingleChoiceItems(labels, modes.indexOf(current)) { dialog, which ->
+            .setSingleChoiceItems(labels, modes.indexOf(current).coerceAtLeast(0)) { dialog, which ->
                 dialog.dismiss()
                 if (isCurrent(id)) {
                     val chosen = modes[which]
-                    val target = filterOffers(allOffers, chosen)
+                    val target = filterOffers(freeTrialsOnly, chosen)
                     if (target.isEmpty()) {
                         toastShort(R.string.status_filter_empty)
-                        showOfferList(activity, id, allOffers, current)
+                        showOfferList(activity, id, freeTrialsOnly, current)
                     } else {
-                        showOfferList(activity, id, allOffers, chosen)
+                        showOfferList(activity, id, freeTrialsOnly, chosen)
                     }
                 }
             }
             .setPositiveButton(text(activity, R.string.action_account)) { _, _ ->
-                if (isCurrent(id)) showAccountPicker(activity, id, allOffers, current, rescanOnSelect = true)
+                if (isCurrent(id)) showAccountPicker(activity, id, freeTrialsOnly, current, rescanOnSelect = true)
             }
             .setNeutralButton(text(activity, R.string.action_multi_cart)) { _, _ ->
-                if (isCurrent(id)) showMultiCartPicker(activity, id, allOffers)
+                if (isCurrent(id)) showMultiCartPicker(activity, id, freeTrialsOnly)
             }
             .setNegativeButton(text(activity, R.string.action_copy_report)) { _, _ ->
                 if (isCurrent(id)) {
-                    copyToClipboard(activity, formatScanReport(activity, allOffers))
+                    copyToClipboard(activity, formatScanReport(activity, freeTrialsOnly))
                 }
             }
             .show()
@@ -1054,10 +1043,9 @@ internal class BillingSession(activity: Activity) {
     private fun showMultiCartPicker(activity: Activity, id: Int, allOffers: List<OfferEntry>) {
         if (!isCurrent(id) || activity.isFinishing || activity.isDestroyed) return
         val candidates = allOffers
-            .filter { it.details.offerToken.isNotBlank() && it.phases.isNotEmpty() }
+            .filter { it.isFreeIntro && it.details.offerToken.isNotBlank() && it.phases.isNotEmpty() }
             .sortedWith(
-                compareByDescending<OfferEntry> { it.kindRank }
-                    .thenByDescending { it.freeDays }
+                compareByDescending<OfferEntry> { it.freeDays }
                     .thenBy { it.product.productId.lowercase() },
             )
             .take(60)
@@ -1536,33 +1524,27 @@ internal class BillingSession(activity: Activity) {
 
     private fun showDiscoveryScanPicker(activity: Activity) {
         val known = SkuCatalog.allSkus()
-        val aiProHunt = SkuDiscovery.candidates(SkuDiscovery.Family.AI_PRO_DEEP_HUNT, known)
         val oemPools = SkuDiscovery.candidates(SkuDiscovery.Family.AI_PRO_OEM_POOLS, known)
-        val sweep = SkuDiscovery.candidates(SkuDiscovery.Family.ARCHIVE_SWEEP, known)
-        val ultraMatrix = SkuDiscovery.candidates(SkuDiscovery.Family.ULTRA_PROMO_MATRIX, known)
+        val addonTrials = SkuDiscovery.candidates(SkuDiscovery.Family.ADDON_TRIALS_HUNT, known)
         val free = SkuDiscovery.candidates(SkuDiscovery.Family.FREE_TRIAL, known)
-        val intro = SkuDiscovery.candidates(SkuDiscovery.Family.INTRO_PRICE, known)
+        val sweep = SkuDiscovery.candidates(SkuDiscovery.Family.ARCHIVE_SWEEP, known)
         AlertDialog.Builder(activity)
             .setTitle(text(activity, R.string.discovery_title))
             .setItems(
                 arrayOf(
-                    text(activity, R.string.discovery_ai_pro_hunt, aiProHunt.size),
                     text(activity, R.string.discovery_ai_pro_oem_pools, oemPools.size),
-                    text(activity, R.string.discovery_archive_sweep, sweep.size),
-                    text(activity, R.string.discovery_ultra_matrix, ultraMatrix.size),
+                    text(activity, R.string.discovery_addon_trials, addonTrials.size),
                     text(activity, R.string.discovery_free, free.size),
-                    text(activity, R.string.discovery_intro, intro.size),
+                    text(activity, R.string.discovery_archive_sweep, sweep.size),
                 ),
             ) { _, index ->
                 val skus = when (index) {
-                    0 -> aiProHunt
-                    1 -> oemPools
-                    2 -> sweep
-                    3 -> ultraMatrix
-                    4 -> free
-                    else -> intro
+                    0 -> oemPools
+                    1 -> addonTrials
+                    2 -> free
+                    else -> sweep
                 }
-                scanSkus(skus, text(activity, R.string.scan_label_discovery), FilterMode.TRIALS_AND_PROMOS)
+                scanSkus(skus, text(activity, R.string.scan_label_discovery), FilterMode.FREE_TRIALS)
             }
             .setNegativeButton(text(activity, R.string.action_cancel), null)
             .show()
@@ -2238,6 +2220,7 @@ internal class BillingSession(activity: Activity) {
     private fun tierFamilyLabel(activity: Activity, family: TrialTierFamily): String = when (family) {
         TrialTierFamily.AI_PRO -> text(activity, R.string.tier_ai_pro)
         TrialTierFamily.AI_PLUS_HELIUM -> text(activity, R.string.tier_ai_plus)
+        TrialTierFamily.ADDON -> text(activity, R.string.tier_addon)
         TrialTierFamily.STORAGE_2TB -> text(activity, R.string.tier_2tb)
         TrialTierFamily.STORAGE_200GB -> text(activity, R.string.tier_200gb)
         TrialTierFamily.STORAGE_100GB -> text(activity, R.string.tier_100gb)
@@ -3365,7 +3348,7 @@ internal class BillingSession(activity: Activity) {
                 .setTitle(text(activity, R.string.seq_stack_title))
                 .setMessage(emptyMessage)
                 .setPositiveButton(text(activity, R.string.action_india_scan)) { _, _ ->
-                    if (isCurrent(id)) scanSkus(SkuCatalog.indiaScanSkus(), text(activity, R.string.scan_label_india), FilterMode.TRIALS_AND_PROMOS)
+                    if (isCurrent(id)) scanSkus(SkuCatalog.indiaScanSkus(), text(activity, R.string.scan_label_india), FilterMode.FREE_TRIALS)
                 }
                 .setNeutralButton(text(activity, R.string.action_account)) { _, _ ->
                     if (isCurrent(id)) {
@@ -4731,12 +4714,12 @@ internal class BillingSession(activity: Activity) {
                 .setTitle(text(activity, R.string.stack_failure_title, codeLabel))
                 .setMessage(fullMessage)
                 .setPositiveButton(text(activity, R.string.action_india_scan)) { _, _ ->
-                    if (isCurrent(id)) scanSkus(SkuCatalog.indiaScanSkus(), text(activity, R.string.scan_label_india), FilterMode.TRIALS_AND_PROMOS)
+                    if (isCurrent(id)) scanSkus(SkuCatalog.indiaScanSkus(), text(activity, R.string.scan_label_india), FilterMode.FREE_TRIALS)
                 }
                 .setNeutralButton(text(activity, R.string.action_oem_pools)) { _, _ ->
                     if (isCurrent(id)) {
                         val oemSkus = SkuDiscovery.candidates(SkuDiscovery.Family.AI_PRO_OEM_POOLS, SkuCatalog.allSkus())
-                        scanSkus(oemSkus, text(activity, R.string.scan_label_discovery), FilterMode.TRIALS_AND_PROMOS)
+                        scanSkus(oemSkus, text(activity, R.string.scan_label_discovery), FilterMode.FREE_TRIALS)
                     }
                 }
                 .setNegativeButton(text(activity, R.string.action_account)) { _, _ ->

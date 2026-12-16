@@ -29,6 +29,7 @@ class SkuDiscoveryTest {
         )
         assertTrue(SkuDiscovery.candidates(SkuDiscovery.Family.AI_PRO_DEEP_HUNT, SkuCatalog.allSkus()).isNotEmpty())
         assertTrue(SkuDiscovery.candidates(SkuDiscovery.Family.AI_PRO_OEM_POOLS, SkuCatalog.allSkus()).contains("g1.2tb.ai.12months_eft.20"))
+        assertTrue(SkuDiscovery.candidates(SkuDiscovery.Family.ADDON_TRIALS_HUNT, SkuCatalog.allSkus()).contains("g1.youtube_premium_individual_add_on.6months_eft"))
         assertTrue(SkuDiscovery.candidates(SkuDiscovery.Family.ARCHIVE_SWEEP, SkuCatalog.allSkus()).isNotEmpty())
         assertTrue(SkuDiscovery.candidates(SkuDiscovery.Family.ULTRA_PROMO_MATRIX, SkuCatalog.allSkus()).isNotEmpty())
     }

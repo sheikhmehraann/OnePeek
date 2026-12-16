@@ -13,6 +13,7 @@ internal enum class OfferScanState {
 internal enum class TrialTierFamily {
     AI_PRO,
     AI_PLUS_HELIUM,
+    ADDON,
     STORAGE_2TB,
     STORAGE_200GB,
     STORAGE_100GB,
@@ -86,6 +87,7 @@ internal object TrialStackPolicy {
     enum class SequentialMode {
         INDIA_AI_PRO_ALL,
         INDIA_ALL_TIERS,
+        INDIA_ADDONS,
         SUBS_VARIANT_ONLY,
         HELIUM_ALL,
         STORAGE_2TB_ALL,
@@ -97,8 +99,9 @@ internal object TrialStackPolicy {
         "Storage 2 TB (g1.2tb.subs_variant)" to STORAGE_2TB_VARIANT_PRODUCT_ID,
     )
     val sequentialTargetModes: List<Pair<String, SequentialMode>> = listOf(
-        "IN / India Auto-Stack: All AI Pro Trials (1-by-1)" to SequentialMode.INDIA_AI_PRO_ALL,
-        "IN / India Auto-Stack: All Tiers (Pro + Helium + Storage)" to SequentialMode.INDIA_ALL_TIERS,
+        "IN / India Free Trials: All AI Pro (1-by-1)" to SequentialMode.INDIA_AI_PRO_ALL,
+        "IN / India Free Trials: All Tiers + Add-ons" to SequentialMode.INDIA_ALL_TIERS,
+        "IN / India Free Trials: Add-ons (YouTube, Workspace, Home, Pass)" to SequentialMode.INDIA_ADDONS,
         "AI Pro 2 TB (g1.2tb.ai.subs_variant 4-step chain)" to SequentialMode.SUBS_VARIANT_ONLY,
         "AI Plus 400 GB / Helium (g1.play.helium + student)" to SequentialMode.HELIUM_ALL,
         "Storage 2 TB (g1.2tb.subs_variant + 2tb EFTs)" to SequentialMode.STORAGE_2TB_ALL,
@@ -278,7 +281,7 @@ internal object TrialStackPolicy {
             "g1.100gb.90days_eft",
             "g1.30gb.1month_eft",
         ),
-    ).distinct()
+    ).plus(SkuCatalog.addonSkus).distinct()
 
     fun periodToMonths(period: String?): Double {
         if (period.isNullOrBlank()) return 0.0
@@ -298,6 +301,21 @@ internal object TrialStackPolicy {
 
             "helium" in low || "400gb" in low || "ai.plus" in low ->
                 TrialTierFamily.AI_PLUS_HELIUM
+
+            "add_on" in low ||
+                "addon" in low ||
+                "youtube" in low ||
+                "ytp" in low ||
+                "workspace" in low ||
+                "home_premium" in low ||
+                "health_premium" in low ||
+                "nest_aware" in low ||
+                "fitbit" in low ||
+                "play_pass" in low ||
+                "play.pass" in low ||
+                "play.home" in low ||
+                "play.health" in low ->
+                TrialTierFamily.ADDON
 
             ".ai" in low || "gemini" in low ->
                 TrialTierFamily.AI_PRO
@@ -370,6 +388,7 @@ internal object TrialStackPolicy {
         val order = listOf(
             TrialTierFamily.AI_PRO,
             TrialTierFamily.AI_PLUS_HELIUM,
+            TrialTierFamily.ADDON,
             TrialTierFamily.STORAGE_2TB,
             TrialTierFamily.STORAGE_200GB,
             TrialTierFamily.STORAGE_100GB,
@@ -566,6 +585,8 @@ internal object TrialStackPolicy {
 
         SequentialMode.INDIA_ALL_TIERS -> extendedAllTierCandidateSkus
 
+        SequentialMode.INDIA_ADDONS -> SkuCatalog.addonSkus
+
         SequentialMode.SUBS_VARIANT_ONLY -> listOf(SUBS_VARIANT_PRODUCT_ID)
 
         SequentialMode.HELIUM_ALL -> listOf(
@@ -636,12 +657,13 @@ internal object TrialStackPolicy {
     private fun sequentialTierRank(family: TrialTierFamily): Int = when (family) {
         TrialTierFamily.AI_PRO -> 0
         TrialTierFamily.AI_PLUS_HELIUM -> 1
-        TrialTierFamily.STORAGE_2TB -> 2
-        TrialTierFamily.STORAGE_200GB -> 3
-        TrialTierFamily.STORAGE_100GB -> 4
-        TrialTierFamily.STORAGE_30GB -> 5
-        TrialTierFamily.ULTRA -> 6
-        TrialTierFamily.OTHER -> 7
+        TrialTierFamily.ADDON -> 2
+        TrialTierFamily.STORAGE_2TB -> 3
+        TrialTierFamily.STORAGE_200GB -> 4
+        TrialTierFamily.STORAGE_100GB -> 5
+        TrialTierFamily.STORAGE_30GB -> 6
+        TrialTierFamily.ULTRA -> 7
+        TrialTierFamily.OTHER -> 8
     }
 
     private fun sequentialAnchorRank(candidate: TrialStackCandidate): Int {

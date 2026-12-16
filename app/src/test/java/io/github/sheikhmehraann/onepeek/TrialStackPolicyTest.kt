@@ -425,5 +425,15 @@ class TrialStackPolicyTest {
         assertTrue(TrialStackPolicy.isRestrictedOfferMetadata(candidate("g1.2tb.ai.subs_variant", "P6M", offerId = "6months-eft-flipkart")))
         assertTrue(TrialStackPolicy.isRestrictedOfferMetadata(candidate("g1.2tb.ai.subs_variant", "P6M", offerId = "6months-eft", offerTags = listOf("paytm-promo"))))
         assertFalse(TrialStackPolicy.isRestrictedOfferMetadata(candidate("g1.2tb.ai.subs_variant", "P1Y", offerId = "12months-eft")))
+
+        assertEquals(TrialTierFamily.ADDON, TrialStackPolicy.tierFamilyOf("g1.youtube_premium_individual_add_on"))
+        assertEquals(TrialTierFamily.ADDON, TrialStackPolicy.tierFamilyOf("g1.workspace_addon"))
+        assertEquals(TrialTierFamily.ADDON, TrialStackPolicy.tierFamilyOf("g1.play_pass"))
+        val addonScan = listOf(
+            candidate("g1.youtube_premium_individual_add_on", "P1M", offerId = "eft-1mo", offerToken = "t_yt_free", micros = 0L),
+            candidate("g1.workspace_addon", "P1M", offerId = null, offerToken = "t_ws_paid", micros = 2_000_000L),
+        )
+        val addonQueue = TrialStackPolicy.selectSequentialQueue(addonScan, preferredFamily = TrialTierFamily.ADDON)
+        assertEquals(listOf("g1.youtube_premium_individual_add_on"), addonQueue.map { it.productId })
     }
 }

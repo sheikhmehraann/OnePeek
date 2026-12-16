@@ -5,7 +5,26 @@ package io.github.sheikhmehraann.onepeek
  * Names are guesses built from observed naming patterns; Play decides which exist.
  */
 internal object SkuDiscovery {
-    enum class Family { AI_PRO_DEEP_HUNT, AI_PRO_OEM_POOLS, ARCHIVE_SWEEP, ULTRA_PROMO_MATRIX, FREE_TRIAL, INTRO_PRICE }
+    enum class Family { AI_PRO_DEEP_HUNT, AI_PRO_OEM_POOLS, ADDON_TRIALS_HUNT, ARCHIVE_SWEEP, ULTRA_PROMO_MATRIX, FREE_TRIAL, INTRO_PRICE }
+
+    private val addonTrialBases = listOf(
+        "g1.youtube_premium_individual_add_on",
+        "g1.ytp_individual_add_on",
+        "g1.youtube_premium_family_add_on",
+        "g1.youtube_premium_lite_add_on",
+        "g1.workspace_addon",
+        "g1.home_premium",
+        "g1.home_premium_advanced",
+        "g1.health_premium",
+        "g1.play.home",
+        "g1.play.health",
+        "g1.nest_aware",
+        "g1.nest_aware_plus",
+        "g1.fitbit_premium",
+        "g1.play_pass",
+        "g1.play.pass",
+    )
+    private val addonTrialPeriods = listOf("1month", "2months", "3months", "6months", "12months")
 
     private val aiProHuntBases = listOf(
         "g1.2tb.ai",
@@ -138,6 +157,18 @@ internal object SkuDiscovery {
         for (n in 1..10) yield("g1.2tb.ai.1month_eft.$n")
     }
 
+    private fun addonTrialsHunt() = sequence {
+        for (base in addonTrialBases) {
+            yield(base)
+            for (period in addonTrialPeriods) {
+                val eft = "$base.${period}_eft"
+                yield(eft)
+                yield("$eft.acq")
+                yield("$eft.wb")
+            }
+        }
+    }
+
     private fun archiveSweep() = sequence {
         for (size in sweepSizes) {
             for (suffix in sweepSuffixes) yield("g1.$size$suffix")
@@ -162,6 +193,7 @@ internal object SkuDiscovery {
         val generated = when (family) {
             Family.AI_PRO_DEEP_HUNT -> aiProDeepHunt()
             Family.AI_PRO_OEM_POOLS -> aiProOemPools()
+            Family.ADDON_TRIALS_HUNT -> addonTrialsHunt()
             Family.ARCHIVE_SWEEP -> archiveSweep()
             Family.ULTRA_PROMO_MATRIX -> ultraPromoMatrix()
             Family.FREE_TRIAL -> priorityFree() + free()
