@@ -1,0 +1,163 @@
+package io.github.sheikhmehraann.onepeek
+
+import java.security.MessageDigest
+
+internal data class MultiCartItem(
+    val productId: String,
+    val basePlanId: String,
+    val offerId: String?,
+    val offerToken: String,
+    val phases: List<OfferPhase>,
+    val hasInstallmentPlan: Boolean = false,
+) {
+    val recurringPhase: OfferPhase?
+        get() = phases.lastOrNull {
+            (it.recurrenceMode == OfferPhase.RECURRENCE_INFINITE || it.billingCycles == 0) &&
+                it.billingPeriod.isNotBlank()
+        }
+
+    val recurringPeriod: String
+        get() = recurringPhase?.billingPeriod?.trim()?.uppercase().orEmpty()
+
+    val currencyCode: String
+        get() = phases.firstNotNullOfOrNull { it.currencyCode.trim().uppercase().takeIf(String::isNotEmpty) }.orEmpty()
+}
+
+/**
+ * Pure preflight validator, exact-terms refresh matcher, SHA-256 digest builder,
+ * and cross-tier Mega-Cart planner (ported from MaiHoku 6e7cfa2 & Play Billing 9.1.0 rules).
+ */
+internal object MultiCartPolicy {
+    data class Rules(
+        val minItems: Int = 2,
+        val maxItems: Int = 18,
+        val requireSameRecurringPeriod: Boolean = true,
+    )
+
+    enum class ValidationError {
+        TOO_FEW,
+        TOO_MANY,
+        DUPLICATE_PRODUCT,
+        MISSING_OFFER_TOKEN,
+        NO_PRICING_PHASES,
+        INSTALLMENT_UNSUPPORTED,
+        NO_RECURRING_PHASE,
+        DIFFERENT_RECURRENCE,
+        MIXED_CURRENCIES,
+    }
+
+    data class MegaCartEntry(
+        val productId: String,
+        val preferredOfferId: String,
+    )
+
+    data class MegaCartPlan(
+        val selectedIndices: List<Int>,
+        val missingProducts: List<String>,
+        val fallbackProducts: List<String>,
+    )
+
+    val megaCartCatalog: List<MegaCartEntry> = listOf(
+        MegaCartEntry("g1.play.helium", "eft-12mo"),
+        MegaCartEntry("g1.play.helium.student", "eft-12mo"),
+        MegaCartEntry("g1.play.2tb.ai", "eft-3mo"),
+        MegaCartEntry("g1.2tb.ai.subs_variant", "12months-eft"),
+        MegaCartEntry("g1.2tb.ai.12months_eft", "eft-12months"),
+        MegaCartEntry("g1.2tb.ai.4months_eft", "eft-4months"),
+        MegaCartEntry("g1.2tb.ai.3months_eft", "eft-3months"),
+        MegaCartEntry("g1.2tb.ai.2months_eft", "eft-2months"),
+        MegaCartEntry("g1.2tb.1year_eft", "freetrial"),
+        MegaCartEntry("g1.2tb.3months_eft", "freetrial"),
+        MegaCartEntry("g1.2tb.1month_eft", "freetrial"),
+        MegaCartEntry("g1.30gb.1month_eft", "eft-1month"),
+    )
+
+    private val safeMegaCartProducts: List<String> = listOf(
+        "g1.play.helium",
+        "g1.play.2tb.ai",
+        "g1.2tb.ai.subs_variant",
+        "g1.2tb.1year_eft",
+        "g1.30gb.1month_eft",
+    )
+
+    fun megaCartProductIds(safe: Boolean): List<String> = if (safe) safeMegaCartProducts else megaCartCatalog.map { it.productId }
+
+    fun validate(items: List<MultiCartItem>, rules: Rules = Rules()): ValidationError? {
+        if (items.size < rules.minItems) return ValidationError.TOO_FEW
+        if (items.size > rules.maxItems) return ValidationError.TOO_MANY
+        if (items.map { it.productId.lowercase() }.distinct().size != items.size) {
+            return ValidationError.DUPLICATE_PRODUCT
+        }
+        if (items.any { it.productId.isBlank() || it.offerToken.isBlank() }) {
+            return ValidationError.MISSING_OFFER_TOKEN
+        }
+        if (items.any { it.phases.isEmpty() }) return ValidationError.NO_PRICING_PHASES
+        if (items.size > 1 && items.any { it.hasInstallmentPlan }) {
+            return ValidationError.INSTALLMENT_UNSUPPORTED
+        }
+        if (items.size > 1 && rules.requireSameRecurringPeriod) {
+            if (items.any { it.recurringPeriod.isEmpty() }) return ValidationError.NO_RECURRING_PHASE
+            if (items.map { it.recurringPeriod }.distinct().size != 1) {
+                return ValidationError.DIFFERENT_RECURRENCE
+            }
+        }
+        val currencies = items.mapNotNull { it.currencyCode.takeIf(String::isNotEmpty) }.distinct()
+        if (items.size > 1 && currencies.size > 1) return ValidationError.MIXED_CURRENCIES
+        return null
+    }
+
+    /** Exact-terms comparison (excluding rotatable offerToken) so refresh never silently swaps offers or prices. */
+    fun termsMatch(reviewed: MultiCartItem, fresh: MultiCartItem): Boolean {
+        if (!reviewed.productId.equals(fresh.productId, ignoreCase = true)) return false
+        if (reviewed.basePlanId != fresh.basePlanId) return false
+        if (reviewed.offerId.orEmpty() != fresh.offerId.orEmpty()) return false
+        if (reviewed.phases.size != fresh.phases.size) return false
+        return reviewed.phases.zip(fresh.phases).all { (oldPhase, newPhase) ->
+            oldPhase.amountMicros == newPhase.amountMicros &&
+                oldPhase.billingPeriod.trim().equals(newPhase.billingPeriod.trim(), ignoreCase = true) &&
+                oldPhase.billingCycles == newPhase.billingCycles &&
+                oldPhase.currencyCode.trim().equals(newPhase.currencyCode.trim(), ignoreCase = true)
+        }
+    }
+
+    fun cartDigest(items: List<MultiCartItem>): String {
+        val canonical = items.joinToString("\n") { item ->
+            val phaseSig = item.phases.joinToString(";") { p ->
+                "${p.amountMicros}/${p.currencyCode.trim().uppercase()}/${p.billingPeriod.trim().uppercase()}/${p.billingCycles}"
+            }
+            "${item.productId.trim()}|${item.basePlanId.trim()}|${item.offerId.orEmpty().trim()}|$phaseSig"
+        }
+        val bytes = MessageDigest.getInstance("SHA-256").digest(canonical.toByteArray(Charsets.UTF_8))
+        return bytes.joinToString("") { "%02x".format(it) }
+    }
+
+    fun selectMegaCart(candidates: List<MultiCartItem>, safe: Boolean): MegaCartPlan {
+        val wanted = megaCartProductIds(safe)
+        val byProduct = megaCartCatalog.associateBy { it.productId }
+        val chosen = mutableListOf<Int>()
+        val missing = mutableListOf<String>()
+        val fallback = mutableListOf<String>()
+        for (productId in wanted) {
+            val expected = byProduct.getValue(productId)
+            val matches = candidates.withIndex().filter { (_, item) ->
+                item.productId.equals(productId, ignoreCase = true) &&
+                    item.offerToken.isNotBlank() &&
+                    item.phases.isNotEmpty()
+            }
+            val preferred = matches.firstOrNull { (_, item) ->
+                item.offerId.equals(expected.preferredOfferId, ignoreCase = true) &&
+                    item.phases.first().amountMicros == 0L
+            }
+            val selected = preferred ?: matches.firstOrNull { (_, item) ->
+                item.phases.first().amountMicros == 0L
+            }
+            if (selected == null) {
+                missing.add(productId)
+            } else {
+                chosen.add(selected.index)
+                if (preferred == null) fallback.add(productId)
+            }
+        }
+        return MegaCartPlan(chosen, missing, fallback)
+    }
+}

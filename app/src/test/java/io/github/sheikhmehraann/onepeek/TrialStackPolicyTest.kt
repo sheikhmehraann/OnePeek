@@ -369,4 +369,28 @@ class TrialStackPolicyTest {
         )
         assertEquals(listOf("6months-eft", "3months-eft"), storage2tbSteps.map { it.offerId })
     }
+
+    @Test
+    fun extendedTrialPoolsIncludeLiveNumberedEftsAndRefreshRejectsSilentOfferSwaps() {
+        assertTrue(TrialStackPolicy.extendedProCandidateSkus.contains("g1.2tb.ai.12months_eft.2"))
+        assertTrue(TrialStackPolicy.extendedProCandidateSkus.contains("g1.2tb.ai.12months_eft.4"))
+        assertTrue(TrialStackPolicy.extendedProCandidateSkus.contains("g1.2tb.ai.1month_eft.wb"))
+        assertFalse(TrialStackPolicy.P15M_PRODUCT_ID in TrialStackPolicy.extendedProCandidateSkus)
+        assertFalse(TrialStackPolicy.P18M_PRODUCT_ID in TrialStackPolicy.extendedProCandidateSkus)
+        assertTrue(TrialStackPolicy.extendedAllTierCandidateSkus.contains("g1.2tb.subs_variant"))
+        assertTrue(TrialStackPolicy.extendedAllTierCandidateSkus.contains("g1.30gb.1month_eft"))
+
+        val reviewed = listOf(
+            candidate("g1.2tb.ai.subs_variant", "P1Y", offerId = "12months-eft", offerToken = "old_12m"),
+            candidate("g1.2tb.ai.2months_eft", "P2M", offerId = "eft-2months", offerToken = "old_2m"),
+        )
+        val swappedRefresh = listOf(
+            candidate("g1.2tb.ai.subs_variant", "P6M", offerId = "6months-eft-ss-2026", offerToken = "swapped_6m"),
+            candidate("g1.2tb.ai.2months_eft", "P2M", offerId = "eft-2months", offerToken = "fresh_2m"),
+        )
+        val match = TrialStackPolicy.matchFreshCandidates(reviewed, swappedRefresh, includeRiskyLong = false)
+        assertEquals(listOf("g1.2tb.ai.2months_eft"), match.matched.map { it.productId })
+        assertEquals("fresh_2m", match.matched.first().offerToken)
+        assertEquals(listOf("g1.2tb.ai.subs_variant"), match.missingProductIds)
+    }
 }

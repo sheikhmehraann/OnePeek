@@ -179,6 +179,25 @@ internal object TrialStackPolicy {
     val safeProCandidateSkus: List<String> = candidateSkus.filterNot { it in excludedRiskProductIds }
 
     /**
+     * Extended 27-SKU safe Google AI Pro trial pool (2 batches) adding verified LIVE numbered
+     * AI Pro EFT SKUs (.2/.3/.4) and winback (.wb) trials that are separate Google Play products.
+     */
+    val extendedProCandidateSkus: List<String> = safeProCandidateSkus.plus(
+        listOf(
+            "g1.2tb.ai.12months_eft.2",
+            "g1.2tb.ai.12months_eft.3",
+            "g1.2tb.ai.12months_eft.4",
+            "g1.2tb.ai.6months_eft.2",
+            "g1.2tb.ai.6months_eft.3",
+            "g1.2tb.ai.4months_eft.2",
+            "g1.2tb.ai.3months_eft.2",
+            "g1.2tb.ai.3months_eft.3",
+            "g1.2tb.ai.2months_eft.2",
+            "g1.2tb.ai.1month_eft.wb",
+        ),
+    ).distinct()
+
+    /**
      * Two-batch (36-SKU) free-trial scan list covering AI Pro plus AI Plus (Helium)
      * and core storage trial pools so non-AI-Pro tiers can also be stacked within their own tier.
      */
@@ -206,6 +225,22 @@ internal object TrialStackPolicy {
     ).distinct()
 
     val safeAllTierCandidateSkus: List<String> = allTierCandidateSkus.filterNot { it in excludedRiskProductIds }
+
+    val extendedAllTierCandidateSkus: List<String> = extendedProCandidateSkus.plus(safeAllTierCandidateSkus).plus(
+        listOf(
+            "g1.play.helium.student",
+            "g1.helium.m.3months_eft",
+            "g1.helium.1month_eft.wb",
+            "g1.2tb.subs_variant",
+            "g1.2tb.60days_eft",
+            "g1.2tb.1month_eft.wb",
+            "g1.200gb.180days_eft",
+            "g1.200gb.90days_eft",
+            "g1.100gb.180days_eft",
+            "g1.100gb.90days_eft",
+            "g1.30gb.1month_eft",
+        ),
+    ).distinct()
 
     fun periodToMonths(period: String?): Double {
         if (period.isNullOrBlank()) return 0.0
@@ -352,37 +387,36 @@ internal object TrialStackPolicy {
         freshCandidates: List<TrialStackCandidate>,
         includeRiskyLong: Boolean,
     ): FreshTrialStackMatch {
-        val freshSelection = select(freshCandidates, includeRiskyLong = includeRiskyLong)
-        val freshByProduct = freshSelection.included.associateBy { it.productId }
-        val freshZeroByExactKey = freshCandidates
-            .filter {
-                it.productId.isNotBlank() &&
-                    it.offerToken.isNotBlank() &&
-                    it.firstPhaseAmountMicros == 0L &&
-                    it.isAutoRenewing &&
-                    !it.hasInstallmentPlan &&
-                    (includeRiskyLong || !isRiskyLongOffer(it))
-            }
-            .associateBy { "${it.productId}|${it.basePlanId}|${it.offerId.orEmpty()}" }
+        val freshZero = freshCandidates.filter {
+            it.productId.isNotBlank() &&
+                it.offerToken.isNotBlank() &&
+                it.firstPhaseAmountMicros == 0L &&
+                it.isAutoRenewing &&
+                !it.hasInstallmentPlan &&
+                (includeRiskyLong || !isRiskyLongOffer(it))
+        }
+        val freshZeroByExactKey = LinkedHashMap<String, TrialStackCandidate>()
+        for (candidate in freshZero) {
+            val key = "${candidate.productId}|${candidate.basePlanId}|${candidate.offerId.orEmpty()}"
+            freshZeroByExactKey.putIfAbsent(key, candidate)
+        }
 
         val matched = mutableListOf<TrialStackCandidate>()
         val missing = mutableListOf<String>()
         for (item in picked) {
             val exact = freshZeroByExactKey["${item.productId}|${item.basePlanId}|${item.offerId.orEmpty()}"]
-            val preferred = freshByProduct[item.productId]
-            val resolved = when {
-                exact != null && (freshSelection.targetRecurringPeriod.isEmpty() || exact.recurringPeriod.equals(freshSelection.targetRecurringPeriod, ignoreCase = true)) -> exact
-                preferred != null -> preferred
-                else -> null
-            }
-            if (resolved != null) {
-                matched.add(resolved)
+            val termsUnchanged = exact != null &&
+                exact.period.trim().equals(item.period.trim(), ignoreCase = true) &&
+                exact.recurringPeriod.trim().equals(item.recurringPeriod.trim(), ignoreCase = true) &&
+                (item.currencyCode.isBlank() || exact.currencyCode.isBlank() || exact.currencyCode.equals(item.currencyCode, ignoreCase = true))
+            if (termsUnchanged && exact != null) {
+                matched.add(exact)
             } else {
                 missing.add(item.productId)
             }
         }
         return FreshTrialStackMatch(
-            matched = matched.sortedWith(compareBy<TrialStackCandidate>({ it.months }, { it.productId })),
+            matched = matched.sortedBy { it.months },
             missingProductIds = missing,
         )
     }

@@ -1006,15 +1006,302 @@ internal class BillingSession(activity: Activity) {
             .setPositiveButton(text(activity, R.string.action_account)) { _, _ ->
                 if (isCurrent(id)) showAccountPicker(activity, id, allOffers, current, rescanOnSelect = true)
             }
-            .setNeutralButton(text(activity, R.string.action_copy_report)) { _, _ ->
+            .setNeutralButton(text(activity, R.string.action_multi_cart)) { _, _ ->
+                if (isCurrent(id)) showMultiCartPicker(activity, id, allOffers)
+            }
+            .setNegativeButton(text(activity, R.string.action_copy_report)) { _, _ ->
                 if (isCurrent(id)) {
                     copyToClipboard(activity, formatScanReport(activity, allOffers))
                 }
             }
-            .setNegativeButton(text(activity, R.string.action_cancel)) { _, _ ->
-                if (isCurrent(id)) showOfferList(activity, id, allOffers, current)
-            }
             .show()
+    }
+
+    private fun toMultiCartItem(offer: OfferEntry): MultiCartItem = MultiCartItem(
+        productId = offer.product.productId,
+        basePlanId = offer.details.basePlanId,
+        offerId = offer.details.offerId,
+        offerToken = offer.details.offerToken,
+        phases = offer.phases,
+        hasInstallmentPlan = offer.rawMeta.hasInstallmentPlan,
+    )
+
+    private fun showMultiCartPicker(activity: Activity, id: Int, allOffers: List<OfferEntry>) {
+        if (!isCurrent(id) || activity.isFinishing || activity.isDestroyed) return
+        val candidates = allOffers
+            .filter { it.details.offerToken.isNotBlank() && it.phases.isNotEmpty() }
+            .take(60)
+        if (candidates.size < 2) {
+            showErrorDialog(id, text(activity, R.string.multi_cart_invalid, MultiCartPolicy.ValidationError.TOO_FEW.name))
+            return
+        }
+        val checked = BooleanArray(candidates.size)
+        val labels = candidates.map { offer ->
+            val offerTag = offer.details.offerId ?: offer.details.basePlanId
+            val price = OfferPricing.formatCompactPrice(offer.phases, offer.isEft)
+            "${offer.product.productId} ($offerTag) | $price"
+        }.toTypedArray()
+        AlertDialog.Builder(activity)
+            .setTitle(text(activity, R.string.multi_cart_pick_title, candidates.size))
+            .setMultiChoiceItems(labels, checked) { _, index, isChecked ->
+                checked[index] = isChecked
+            }
+            .setPositiveButton(text(activity, R.string.action_continue)) { _, _ ->
+                if (!isCurrent(id)) return@setPositiveButton
+                val picked = candidates.filterIndexed { index, _ -> checked[index] }
+                val issue = MultiCartPolicy.validate(picked.map(::toMultiCartItem))
+                if (issue != null) {
+                    showErrorDialog(id, text(activity, R.string.multi_cart_invalid, issue.name))
+                } else {
+                    checkActiveAndConfirmMultiCart(activity, id, picked, stage = "custom_multi_cart")
+                }
+            }
+            .setNegativeButton(text(activity, R.string.action_cancel), null)
+            .show()
+    }
+
+    private fun startMegaCartFlow(safe: Boolean) {
+        if (closed) return
+        val activity = activityRef.get() ?: return
+        if (activity.isFinishing || activity.isDestroyed) return
+        AccountHint.load(activity.applicationContext)
+        syncObservedAccount(activity)
+        AccountHint.setAutoInjectionSuppressed(false)
+        val currentId = startNewRequest()
+        toastShort(R.string.status_querying_trial_stack)
+        val querySkus = MultiCartPolicy.megaCartProductIds(safe)
+        val stage = if (safe) "mega_cart_safe" else "mega_cart_all"
+        connectBilling(
+            activity = activity,
+            id = currentId,
+            autoReconnect = false,
+            fetchCountry = true,
+            onReady = { billing ->
+                querySingleBatchProducts(billing, currentId, querySkus, stage) { outcome ->
+                    if (outcome.scanState == OfferScanState.UNAVAILABLE) {
+                        onUi(currentId) { currentActivity ->
+                            showErrorDialog(
+                                currentId,
+                                text(currentActivity, R.string.error_scan_incomplete, outcome.formatIncompleteBreakdown()),
+                            )
+                        }
+                        return@querySingleBatchProducts
+                    }
+                    val entries = outcome.products.flatMap { product ->
+                        product.subscriptionOfferDetails.orEmpty().map { offer ->
+                            buildOfferEntry(product, offer)
+                        }
+                    }
+                    val plan = MultiCartPolicy.selectMegaCart(entries.map(::toMultiCartItem), safe)
+                    val selected = plan.selectedIndices.map(entries::get)
+                    onUi(currentId) { currentActivity ->
+                        if (selected.isEmpty()) {
+                            showErrorDialog(currentId, text(currentActivity, R.string.mega_cart_empty, accountSummary(currentActivity)))
+                        } else {
+                            checkActiveAndConfirmMultiCart(
+                                currentActivity,
+                                currentId,
+                                selected,
+                                stage = stage,
+                                requireSameRecurring = false,
+                            )
+                        }
+                    }
+                }
+            },
+            onConnectFailed = { code, message ->
+                showErrorDialog(currentId, text(activity, R.string.error_connect_failed, code, message))
+            },
+        )
+    }
+
+    private fun checkActiveAndConfirmMultiCart(
+        activity: Activity,
+        id: Int,
+        picked: List<OfferEntry>,
+        stage: String,
+        requireSameRecurring: Boolean = true,
+    ) {
+        if (!isCurrent(id) || activity.isFinishing || activity.isDestroyed) return
+        withReadyBilling(activity, id) { billing ->
+            queryGoogleOneRecords(billing, id) { ok, records ->
+                onUi(id) { currentActivity ->
+                    if (ok && records.isNotEmpty()) {
+                        val summary = records.joinToString("\n") { "- ${formatRecordLabel(it)}" }
+                        AlertDialog.Builder(currentActivity)
+                            .setTitle(text(currentActivity, R.string.conflict_title))
+                            .setMessage(text(currentActivity, R.string.multi_cart_conflict, accountSummary(currentActivity), summary))
+                            .setPositiveButton(text(currentActivity, R.string.action_account)) { _, _ ->
+                                if (isCurrent(id)) showAccountPicker(currentActivity, id, emptyList(), FilterMode.ALL, rescanOnSelect = false)
+                            }
+                            .setNeutralButton(text(currentActivity, R.string.action_manage_play)) { _, _ ->
+                                openPlaySubscriptions(currentActivity)
+                            }
+                            .setNegativeButton(text(currentActivity, R.string.action_new_anyway)) { _, _ ->
+                                if (isCurrent(id)) showMultiCartConfirmDialog(currentActivity, id, picked, stage, requireSameRecurring)
+                            }
+                            .show()
+                    } else {
+                        showMultiCartConfirmDialog(currentActivity, id, picked, stage, requireSameRecurring)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun showMultiCartConfirmDialog(
+        activity: Activity,
+        id: Int,
+        picked: List<OfferEntry>,
+        stage: String,
+        requireSameRecurring: Boolean,
+    ) {
+        val items = picked.map(::toMultiCartItem)
+        val recurringLabel = items.mapNotNull { it.recurringPeriod.takeIf(String::isNotEmpty) }.distinct().joinToString("/").ifEmpty { "?" }
+        val lines = picked.mapIndexed { idx, offer ->
+            val offerTag = offer.details.offerId ?: offer.details.basePlanId
+            val price = OfferPricing.formatCompactPrice(offer.phases, offer.isEft)
+            "${idx + 1}. ${offer.product.productId} ($offerTag) | $price"
+        }.joinToString("\n")
+        val unsupportedRegion = if (picked.size > 1) {
+            TrialStackPolicy.multiLineUnsupportedRegion(
+                countryCode = cachedCountryCode ?: HookDiagnostics.currentBillingCountry(),
+                currencyCodes = items.map { it.currencyCode },
+            )
+        } else {
+            null
+        }
+        val notes = unsupportedRegion?.let { text(activity, R.string.stack_multiline_region_warning, it) }.orEmpty()
+        val message = text(activity, R.string.multi_cart_confirm, accountSummary(activity), picked.size, recurringLabel, lines, notes)
+        val builder = AlertDialog.Builder(activity)
+            .setTitle(text(activity, R.string.multi_cart_title, picked.size))
+            .setMessage(message)
+        if (unsupportedRegion != null) {
+            builder
+                .setPositiveButton(text(activity, R.string.action_sequential_stack)) { _, _ ->
+                    if (isCurrent(id)) showSequentialStackPicker(activity)
+                }
+                .setNeutralButton(text(activity, R.string.action_test_single_longest)) { _, _ ->
+                    if (isCurrent(id)) refreshAndLaunchMultiCart(activity, id, listOf(picked.first()), "${stage}_single", requireSameRecurring = false)
+                }
+                .setNegativeButton(text(activity, R.string.action_checkout_anyway)) { _, _ ->
+                    if (isCurrent(id)) refreshAndLaunchMultiCart(activity, id, picked, stage, requireSameRecurring)
+                }
+        } else {
+            builder
+                .setPositiveButton(text(activity, R.string.action_checkout)) { _, _ ->
+                    if (isCurrent(id)) refreshAndLaunchMultiCart(activity, id, picked, stage, requireSameRecurring)
+                }
+                .setNegativeButton(text(activity, R.string.action_cancel), null)
+        }
+        builder.show()
+    }
+
+    private fun refreshAndLaunchMultiCart(
+        activity: Activity,
+        id: Int,
+        reviewedOffers: List<OfferEntry>,
+        stage: String,
+        requireSameRecurring: Boolean,
+    ) {
+        if (!isCurrent(id) || activity.isFinishing || activity.isDestroyed) return
+        val reviewedItems = reviewedOffers.map(::toMultiCartItem)
+        val rules = MultiCartPolicy.Rules(minItems = 1, maxItems = 18, requireSameRecurringPeriod = requireSameRecurring)
+        val preIssue = MultiCartPolicy.validate(reviewedItems, rules)
+        if (preIssue != null) {
+            showErrorDialog(id, text(activity, R.string.multi_cart_invalid, preIssue.name))
+            return
+        }
+        AccountHint.setAutoInjectionSuppressed(false)
+        toastShort(R.string.status_refreshing_offer)
+        connectBilling(
+            activity = activity,
+            id = id,
+            autoReconnect = false,
+            fetchCountry = false,
+            onReady = { billing ->
+                querySingleBatchProducts(billing, id, reviewedItems.map { it.productId }, "${stage}_refresh") { outcome ->
+                    if (!isCurrent(id)) return@querySingleBatchProducts
+                    if (outcome.failedBatchCount > 0 || outcome.scanState == OfferScanState.UNAVAILABLE) {
+                        onUi(id) { currentActivity ->
+                            showErrorDialog(id, text(currentActivity, R.string.error_scan_incomplete, outcome.formatIncompleteBreakdown()))
+                        }
+                        return@querySingleBatchProducts
+                    }
+                    val freshByProduct = outcome.products.associateBy { it.productId }
+                    val matchedOffers = mutableListOf<OfferEntry>()
+                    val changedProducts = mutableListOf<String>()
+                    for (reviewed in reviewedItems) {
+                        val product = freshByProduct[reviewed.productId]
+                        val freshOffer = product?.subscriptionOfferDetails.orEmpty()
+                            .map { buildOfferEntry(product, it) }
+                            .firstOrNull { MultiCartPolicy.termsMatch(reviewed, toMultiCartItem(it)) }
+                        if (freshOffer != null) {
+                            matchedOffers.add(freshOffer)
+                        } else {
+                            changedProducts.add(reviewed.productId)
+                        }
+                    }
+                    onUi(id) { currentActivity ->
+                        if (changedProducts.isNotEmpty() || matchedOffers.size != reviewedItems.size) {
+                            val reasons = outcome.unfetchedByProductId()
+                            val summary = changedProducts.joinToString(", ") { sku ->
+                                val reason = reasons[sku]?.let(::unfetchedStatusLabel)
+                                if (reason != null) "$sku [$reason]" else sku
+                            }
+                            showErrorDialog(id, text(currentActivity, R.string.multi_cart_changed, summary))
+                            return@onUi
+                        }
+                        val freshItems = matchedOffers.map(::toMultiCartItem)
+                        val postIssue = MultiCartPolicy.validate(freshItems, rules)
+                        if (postIssue != null) {
+                            showErrorDialog(id, text(currentActivity, R.string.multi_cart_invalid, postIssue.name))
+                            return@onUi
+                        }
+                        if (!billing.isReady) {
+                            showErrorDialog(id, text(currentActivity, R.string.error_disconnected))
+                            return@onUi
+                        }
+                        try {
+                            val paramsList = matchedOffers.map { offer ->
+                                BillingFlowParams.ProductDetailsParams.newBuilder()
+                                    .setProductDetails(offer.product)
+                                    .setOfferToken(offer.details.offerToken)
+                                    .build()
+                            }
+                            val flowParams = BillingFlowParams.newBuilder()
+                                .setProductDetailsParamsList(paramsList)
+                                .build()
+                            val digestPrefix = MultiCartPolicy.cartDigest(freshItems).take(12)
+                            val traceItems = matchedOffers.joinToString(",") {
+                                "${it.product.productId}[${it.details.offerId ?: it.details.basePlanId}]"
+                            }
+                            recordLaunchTrace(
+                                flow = "$stage(${matchedOffers.size},dig=$digestPrefix)",
+                                itemsSummary = traceItems,
+                                mode = "new",
+                                currencies = freshItems.map { it.currencyCode },
+                            )
+                            executeBillingFlow(
+                                activity = currentActivity,
+                                billing = billing,
+                                id = id,
+                                skuLabel = "$stage:${matchedOffers.size}_skus",
+                                params = flowParams,
+                                expectedProducts = matchedOffers.map { it.product.productId }.toSet(),
+                            )
+                        } catch (t: Throwable) {
+                            awaitingCheckoutCallback = false
+                            Log.e(TAG, "Multi-cart launch threw", t)
+                            showErrorDialog(id, text(currentActivity, R.string.error_checkout_exception, t.javaClass.simpleName))
+                        }
+                    }
+                }
+            },
+            onConnectFailed = { code, message ->
+                showErrorDialog(id, text(activity, R.string.error_connect_failed, code, message))
+            },
+        )
     }
 
     private fun accountSummary(activity: Activity): String {
@@ -1876,10 +2163,10 @@ internal class BillingSession(activity: Activity) {
         val currentId = startNewRequest()
         toastShort(R.string.status_querying_trial_stack)
         val querySkus = when {
-            allTiers && includeRiskyLong -> TrialStackPolicy.allTierCandidateSkus
-            allTiers -> TrialStackPolicy.safeAllTierCandidateSkus
-            includeRiskyLong -> TrialStackPolicy.candidateSkus
-            else -> TrialStackPolicy.safeProCandidateSkus
+            allTiers && includeRiskyLong -> (TrialStackPolicy.allTierCandidateSkus + TrialStackPolicy.extendedAllTierCandidateSkus).distinct()
+            allTiers -> TrialStackPolicy.extendedAllTierCandidateSkus
+            includeRiskyLong -> (TrialStackPolicy.candidateSkus + TrialStackPolicy.extendedProCandidateSkus).distinct()
+            else -> TrialStackPolicy.extendedProCandidateSkus
         }
 
         connectBilling(
@@ -2106,6 +2393,8 @@ internal class BillingSession(activity: Activity) {
             text(activity, R.string.preset_select_all),
             riskyToggleLabel,
             text(activity, R.string.preset_scan_all_tiers),
+            text(activity, R.string.preset_mega_cart_safe),
+            text(activity, R.string.preset_mega_cart_all),
             text(activity, R.string.preset_sequential_stack),
             text(activity, R.string.preset_play_default_account),
             text(activity, R.string.preset_switch_account),
@@ -2125,9 +2414,11 @@ internal class BillingSession(activity: Activity) {
                     7 -> showTrialStackPicker(activity, id, productMap, rawCandidates, includeRiskyLong, group, allItems.map { it.productId }.toSet(), onRescanAccount)
                     8 -> toggleTrialStackRiskyLong(activity, id, productMap, rawCandidates, includeRiskyLong, group, currentPicked, onRescanAccount)
                     9 -> startTrialStackFlow(includeRiskyLong = includeRiskyLong, allTiers = true)
-                    10 -> startSequentialProStackFlow()
-                    11 -> switchToPlayDefaultAndRescan(activity, onRescanAccount)
-                    12 -> showAccountPicker(activity, id, emptyList(), FilterMode.ALL, rescanOnSelect = false, onAccountSelected = onRescanAccount)
+                    10 -> startMegaCartFlow(safe = true)
+                    11 -> startMegaCartFlow(safe = false)
+                    12 -> showSequentialStackPicker(activity)
+                    13 -> switchToPlayDefaultAndRescan(activity, onRescanAccount)
+                    14 -> showAccountPicker(activity, id, emptyList(), FilterMode.ALL, rescanOnSelect = false, onAccountSelected = onRescanAccount)
                 }
             }
             .setNegativeButton(text(activity, R.string.action_back)) { _, _ ->
@@ -2284,13 +2575,23 @@ internal class BillingSession(activity: Activity) {
             .setTitle(text(activity, R.string.stack_dialog_title, picked.size))
             .setMessage(message)
         if (unsupportedRegion != null) {
+            val singleLongest = picked.last()
             dialogBuilder
                 .setPositiveButton(text(activity, R.string.action_sequential_stack)) { _, _ ->
-                    if (isCurrent(id)) startSequentialProStackFlow()
+                    if (isCurrent(id)) showSequentialStackPicker(activity)
                 }
-                .setNeutralButton(text(activity, R.string.action_account)) { _, _ ->
+                .setNeutralButton(text(activity, R.string.action_test_single_longest)) { _, _ ->
                     if (isCurrent(id)) {
-                        showAccountPicker(activity, id, emptyList(), FilterMode.ALL, rescanOnSelect = false, onAccountSelected = onRescanAccount)
+                        refreshAndLaunchTrialStack(
+                            activity = activity,
+                            id = id,
+                            productMap = productMap,
+                            rawCandidates = rawCandidates,
+                            includeRiskyLong = includeRiskyLong,
+                            group = group,
+                            picked = listOf(singleLongest),
+                            onRescanAccount = onRescanAccount,
+                        )
                     }
                 }
                 .setNegativeButton(text(activity, R.string.action_checkout_anyway)) { _, _ ->
@@ -2383,7 +2684,8 @@ internal class BillingSession(activity: Activity) {
                                 activity = currentActivity,
                                 billing = billing,
                                 id = id,
-                                productMap = productMap + freshMap,
+                                productMap = freshMap,
+                                pickerProductMap = productMap + freshMap,
                                 rawCandidates = rawCandidates,
                                 includeRiskyLong = includeRiskyLong,
                                 group = group,
@@ -2418,6 +2720,7 @@ internal class BillingSession(activity: Activity) {
         billing: BillingClient,
         id: Int,
         productMap: Map<String, ProductDetails>,
+        pickerProductMap: Map<String, ProductDetails>,
         rawCandidates: List<TrialStackCandidate>,
         includeRiskyLong: Boolean,
         group: TrialStackGroup,
@@ -2466,7 +2769,7 @@ internal class BillingSession(activity: Activity) {
                         showTrialStackPicker(
                             activity = activity,
                             id = id,
-                            productMap = productMap,
+                            productMap = pickerProductMap,
                             rawCandidates = rawCandidates,
                             includeRiskyLong = includeRiskyLong,
                             group = group,
@@ -2494,6 +2797,40 @@ internal class BillingSession(activity: Activity) {
         if (!isCurrent(id) || activity.isFinishing || activity.isDestroyed) return
         if (!billing.isReady) {
             showErrorDialog(id, text(activity, R.string.error_disconnected))
+            return
+        }
+        val cartIssue = MultiCartPolicy.validate(
+            items.map { candidate ->
+                MultiCartItem(
+                    productId = candidate.productId,
+                    basePlanId = candidate.basePlanId,
+                    offerId = candidate.offerId,
+                    offerToken = candidate.offerToken,
+                    phases = listOf(
+                        OfferPhase(
+                            amountMicros = candidate.firstPhaseAmountMicros,
+                            formattedPrice = candidate.firstPhaseFormattedPrice,
+                            billingPeriod = candidate.period,
+                            billingCycles = 1,
+                            recurrenceMode = OfferPhase.RECURRENCE_FINITE,
+                            currencyCode = candidate.currencyCode,
+                        ),
+                        OfferPhase(
+                            amountMicros = 1L,
+                            formattedPrice = "",
+                            billingPeriod = candidate.recurringPeriod,
+                            billingCycles = 0,
+                            recurrenceMode = if (candidate.isAutoRenewing) OfferPhase.RECURRENCE_INFINITE else OfferPhase.RECURRENCE_NON_RECURRING,
+                            currencyCode = candidate.currencyCode,
+                        ),
+                    ),
+                    hasInstallmentPlan = candidate.hasInstallmentPlan,
+                )
+            },
+            MultiCartPolicy.Rules(minItems = 1, maxItems = 27, requireSameRecurringPeriod = true),
+        )
+        if (cartIssue != null) {
+            showErrorDialog(id, text(activity, R.string.multi_cart_invalid, cartIssue.name))
             return
         }
         val paramsList = items.mapNotNull { candidate ->
