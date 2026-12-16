@@ -83,10 +83,25 @@ internal object TrialStackPolicy {
         "30 TB (g1.ai.pro)" to ULTRA_30TB_PRODUCT_ID,
         "20 TB (g1.20tb.v2)" to ULTRA_20TB_PRODUCT_ID,
     )
+    enum class SequentialMode {
+        INDIA_AI_PRO_ALL,
+        INDIA_ALL_TIERS,
+        SUBS_VARIANT_ONLY,
+        HELIUM_ALL,
+        STORAGE_2TB_ALL,
+    }
+
     val sequentialTargetProducts: List<Pair<String, String>> = listOf(
         "AI Pro 2 TB (g1.2tb.ai.subs_variant)" to SUBS_VARIANT_PRODUCT_ID,
         "AI Plus 400 GB / Helium (g1.play.helium)" to HELIUM_PRODUCT_ID,
         "Storage 2 TB (g1.2tb.subs_variant)" to STORAGE_2TB_VARIANT_PRODUCT_ID,
+    )
+    val sequentialTargetModes: List<Pair<String, SequentialMode>> = listOf(
+        "IN / India Auto-Stack: All AI Pro Trials (1-by-1)" to SequentialMode.INDIA_AI_PRO_ALL,
+        "IN / India Auto-Stack: All Tiers (Pro + Helium + Storage)" to SequentialMode.INDIA_ALL_TIERS,
+        "AI Pro 2 TB (g1.2tb.ai.subs_variant 4-step chain)" to SequentialMode.SUBS_VARIANT_ONLY,
+        "AI Plus 400 GB / Helium (g1.play.helium + student)" to SequentialMode.HELIUM_ALL,
+        "Storage 2 TB (g1.2tb.subs_variant + 2tb EFTs)" to SequentialMode.STORAGE_2TB_ALL,
     )
     val sequentialOfferOrder: List<String> = listOf(
         "12months-eft",
@@ -179,19 +194,23 @@ internal object TrialStackPolicy {
     val safeProCandidateSkus: List<String> = candidateSkus.filterNot { it in excludedRiskProductIds }
 
     /**
-     * Extended 27-SKU safe Google AI Pro trial pool (2 batches) adding verified LIVE numbered
-     * AI Pro EFT SKUs (.2/.3/.4) and winback (.wb) trials that are separate Google Play products.
+     * Extended 31-SKU safe Google AI Pro trial pool (2 batches) adding verified LIVE numbered
+     * AI Pro EFT SKUs (.1/.2/.3/.4/.22) and winback (.wb) trials that are separate Google Play products.
      */
     val extendedProCandidateSkus: List<String> = safeProCandidateSkus.plus(
         listOf(
+            "g1.2tb.ai.12months_eft.1",
             "g1.2tb.ai.12months_eft.2",
             "g1.2tb.ai.12months_eft.3",
             "g1.2tb.ai.12months_eft.4",
+            "g1.2tb.ai.6months_eft.1",
             "g1.2tb.ai.6months_eft.2",
             "g1.2tb.ai.6months_eft.3",
             "g1.2tb.ai.4months_eft.2",
+            "g1.2tb.ai.3months_eft.1",
             "g1.2tb.ai.3months_eft.2",
             "g1.2tb.ai.3months_eft.3",
+            "g1.2tb.ai.3months_eft.22",
             "g1.2tb.ai.2months_eft.2",
             "g1.2tb.ai.1month_eft.wb",
         ),
@@ -521,6 +540,97 @@ internal object TrialStackPolicy {
             excludedRiskyLong = excludedRiskyLong.sortedBy { it.productId },
             excludedIncompatible = excludedReasons.values.sorted(),
         )
+    }
+
+    fun sequentialSkusForMode(mode: SequentialMode): List<String> = when (mode) {
+        SequentialMode.INDIA_AI_PRO_ALL -> extendedProCandidateSkus
+        SequentialMode.INDIA_ALL_TIERS -> extendedAllTierCandidateSkus
+        SequentialMode.SUBS_VARIANT_ONLY -> listOf(SUBS_VARIANT_PRODUCT_ID)
+        SequentialMode.HELIUM_ALL -> listOf(
+            HELIUM_PRODUCT_ID,
+            "g1.play.helium.student",
+            "g1.helium.12months_eft",
+            "g1.helium.6months_eft",
+            "g1.helium.3months_eft",
+            "g1.helium.m.3months_eft",
+            "g1.helium.1month_eft",
+            "g1.helium.1month_eft.wb",
+        )
+        SequentialMode.STORAGE_2TB_ALL -> listOf(
+            STORAGE_2TB_VARIANT_PRODUCT_ID,
+            "g1.2tb.1year_eft",
+            "g1.2tb.12months_eft",
+            "g1.2tb.6months_eft",
+            "g1.2tb.3months_eft",
+            "g1.2tb.60days_eft",
+            "g1.2tb.1month_eft",
+            "g1.2tb.1month_eft.wb",
+        )
+    }
+
+    /**
+     * Builds an ordered 1-by-1 Sequential Stack Queue for regions where Google Play blocks
+     * multi-line subscription carts (IN/INR, KR/KRW): keeps ALL distinct free-trial offerIds
+     * per product (including all 4 subs_variant EFT offers) plus distinct trial SKUs, ordered
+     * with the canonical subs_variant / helium / 2tb chain first, then longest unrestricted
+     * trials descending so Step 1 establishes the longest base and Steps 2..N stack via mode 5.
+     */
+    fun selectSequentialQueue(
+        candidates: List<TrialStackCandidate>,
+        includeRiskyLong: Boolean = false,
+        preferredFamily: TrialTierFamily? = null,
+    ): List<TrialStackCandidate> {
+        val eligible = candidates.mapNotNull { candidate ->
+            if (candidate.productId.isBlank() || candidate.offerToken.isBlank()) return@mapNotNull null
+            if (candidate.firstPhaseAmountMicros != 0L) return@mapNotNull null
+            if (!candidate.isAutoRenewing || candidate.hasInstallmentPlan) return@mapNotNull null
+            val months = if (candidate.months > 0.0) candidate.months else periodToMonths(candidate.period)
+            if (months <= 0.0) return@mapNotNull null
+            val normalized = candidate.copy(
+                months = months,
+                recurringPeriod = candidate.recurringPeriod.trim().uppercase(),
+            )
+            if (!includeRiskyLong && isRiskyLongOffer(normalized)) return@mapNotNull null
+            if (preferredFamily != null && tierFamilyOf(normalized.productId) != preferredFamily) return@mapNotNull null
+            normalized
+        }
+        if (eligible.isEmpty()) return emptyList()
+        val deduped = LinkedHashMap<String, TrialStackCandidate>()
+        for (item in eligible) {
+            val key = "${item.productId.lowercase()}|${item.basePlanId}|${item.offerId.orEmpty().lowercase()}"
+            deduped.putIfAbsent(key, item)
+        }
+        return deduped.values.sortedWith(
+            compareBy<TrialStackCandidate> { sequentialTierRank(tierFamilyOf(it.productId)) }
+                .thenBy { sequentialAnchorRank(it) }
+                .thenByDescending { it.months }
+                .thenBy { if (isRestrictedOfferMetadata(it)) 1 else 0 }
+                .thenBy { it.productId.lowercase() }
+                .thenBy { it.offerId.orEmpty().lowercase() },
+        )
+    }
+
+    private fun sequentialTierRank(family: TrialTierFamily): Int = when (family) {
+        TrialTierFamily.AI_PRO -> 0
+        TrialTierFamily.AI_PLUS_HELIUM -> 1
+        TrialTierFamily.STORAGE_2TB -> 2
+        TrialTierFamily.STORAGE_200GB -> 3
+        TrialTierFamily.STORAGE_100GB -> 4
+        TrialTierFamily.STORAGE_30GB -> 5
+        TrialTierFamily.ULTRA -> 6
+        TrialTierFamily.OTHER -> 7
+    }
+
+    private fun sequentialAnchorRank(candidate: TrialStackCandidate): Int {
+        val product = candidate.productId.lowercase()
+        val offer = candidate.offerId.orEmpty().lowercase()
+        val idx = when (product) {
+            SUBS_VARIANT_PRODUCT_ID -> sequentialOfferOrder.indexOf(offer)
+            HELIUM_PRODUCT_ID -> heliumSequentialOfferOrder.indexOf(offer)
+            STORAGE_2TB_VARIANT_PRODUCT_ID -> storage2tbSequentialOfferOrder.indexOf(offer)
+            else -> -1
+        }
+        return if (idx >= 0) idx else 100
     }
 
     fun selectSequentialVariantOffers(candidates: List<TrialStackCandidate>): List<TrialStackCandidate> = selectSequentialOffers(

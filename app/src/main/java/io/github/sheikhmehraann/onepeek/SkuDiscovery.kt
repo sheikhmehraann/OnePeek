@@ -5,7 +5,7 @@ package io.github.sheikhmehraann.onepeek
  * Names are guesses built from observed naming patterns; Play decides which exist.
  */
 internal object SkuDiscovery {
-    enum class Family { AI_PRO_DEEP_HUNT, ARCHIVE_SWEEP, ULTRA_PROMO_MATRIX, FREE_TRIAL, INTRO_PRICE }
+    enum class Family { AI_PRO_DEEP_HUNT, AI_PRO_OEM_POOLS, ARCHIVE_SWEEP, ULTRA_PROMO_MATRIX, FREE_TRIAL, INTRO_PRICE }
 
     private val aiProHuntBases = listOf(
         "g1.2tb.ai",
@@ -129,6 +129,15 @@ internal object SkuDiscovery {
         }
     }
 
+    private fun aiProOemPools() = sequence {
+        for (n in 1..20) yield("g1.2tb.ai.12months_eft.$n")
+        for (n in 1..26) yield("g1.2tb.ai.6months_eft.$n")
+        for (n in 1..30) yield("g1.2tb.ai.3months_eft.$n")
+        for (n in 1..10) yield("g1.2tb.ai.4months_eft.$n")
+        for (n in 1..10) yield("g1.2tb.ai.2months_eft.$n")
+        for (n in 1..10) yield("g1.2tb.ai.1month_eft.$n")
+    }
+
     private fun archiveSweep() = sequence {
         for (size in sweepSizes) {
             for (suffix in sweepSuffixes) yield("g1.$size$suffix")
@@ -152,6 +161,7 @@ internal object SkuDiscovery {
         val knownSet = known.toHashSet()
         val generated = when (family) {
             Family.AI_PRO_DEEP_HUNT -> aiProDeepHunt()
+            Family.AI_PRO_OEM_POOLS -> aiProOemPools()
             Family.ARCHIVE_SWEEP -> archiveSweep()
             Family.ULTRA_PROMO_MATRIX -> ultraPromoMatrix()
             Family.FREE_TRIAL -> priorityFree() + free()

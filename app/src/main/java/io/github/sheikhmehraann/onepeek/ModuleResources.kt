@@ -398,5 +398,15 @@ internal object ModuleResources {
         R.string.action_account to "Account",
         R.string.action_diagnostics to "Diagnostics",
         R.string.offer_free_until to "free until %1\$s",
+        R.string.discovery_ai_pro_oem_pools to "AI Pro OEM numbered EFT pools (%1\$d)",
+        R.string.action_seq_queue to "Sequential Queue (IN)",
+        R.string.action_next_seq_step to "Next Step (%1\$d/%2\$d)",
+        R.string.action_change_mode to "Mode (%1\$s)",
+        R.string.action_try_next_step to "Try Next Step (%1\$d/%2\$d)",
+        R.string.action_bisect_first_half to "Try First Half (%1\$d)",
+        R.string.multi_cart_failure_message to "Account: %1\$s\nPlay country: %2\$s\n\nGoogle Play returned %3\$s for this %4\$d-SKU cart:\n%5\$s\n\nOn IN/KR accounts, Play blocks multi-line subscription carts — tap Sequential Queue (IN) to stack these SKUs 1-by-1 with mode 5, or bisect the cart.",
+        R.string.seq_step_failure_message to "Account: %1\$s\nPlay country: %2\$s\nStep %3\$d/%4\$d: %5\$s (%6\$s)\nMode: %7\$s\n\nGoogle Play returned %8\$s.\n\nTry the next offer in the queue, switch replacement mode, or verify your active subscription token.",
+        R.string.seq_queue_title to "Sequential Stack Queue (%1\$d steps)",
+        R.string.seq_queue_empty to "No eligible free-trial offers were returned for %1\$s on %2\$s.\n\nRun India Trials & Winback for paid intro promos (e.g. g1.2tb.ai.12months_ip_75p) or switch account.",
     )
 }

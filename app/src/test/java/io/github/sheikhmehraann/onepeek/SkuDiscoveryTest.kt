@@ -28,6 +28,7 @@ class SkuDiscoveryTest {
             SkuDiscovery.candidates(SkuDiscovery.Family.INTRO_PRICE, emptyList()).first(),
         )
         assertTrue(SkuDiscovery.candidates(SkuDiscovery.Family.AI_PRO_DEEP_HUNT, SkuCatalog.allSkus()).isNotEmpty())
+        assertTrue(SkuDiscovery.candidates(SkuDiscovery.Family.AI_PRO_OEM_POOLS, SkuCatalog.allSkus()).contains("g1.2tb.ai.12months_eft.20"))
         assertTrue(SkuDiscovery.candidates(SkuDiscovery.Family.ARCHIVE_SWEEP, SkuCatalog.allSkus()).isNotEmpty())
         assertTrue(SkuDiscovery.candidates(SkuDiscovery.Family.ULTRA_PROMO_MATRIX, SkuCatalog.allSkus()).isNotEmpty())
     }

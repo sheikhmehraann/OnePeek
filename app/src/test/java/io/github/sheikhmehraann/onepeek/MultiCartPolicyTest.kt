@@ -79,17 +79,33 @@ class MultiCartPolicyTest {
     }
 
     @Test
-    fun plansSafeCrossTierMegaCartPreferringExpectedFreeOffers() {
+    fun plansSafeCrossTierMegaCartPreferringExpectedFreeOffersAndConsistentRecurrence() {
         val candidates = listOf(
             item("g1.play.helium", offerId = "eft-1mo", firstPeriod = "P1M"),
             item("g1.play.helium", offerId = "eft-12mo", firstPeriod = "P1Y"),
             item("g1.2tb.ai.subs_variant", offerId = "6months-eft", firstPeriod = "P6M"),
             item("g1.2tb.ai.subs_variant", offerId = "12months-eft", firstPeriod = "P1Y"),
             item("g1.30gb.1month_eft", offerId = "freetrial-fallback", firstPeriod = "P1M"),
+            item("g1.2tb.1year_eft", offerId = "freetrial", firstPeriod = "P1Y", recurringPeriod = "P1Y"),
+            item("g1.play.2tb.ai", offerId = "eft-3mo", firstPeriod = "P3M", hasInstallment = true),
         )
         val plan = MultiCartPolicy.selectMegaCart(candidates, safe = true)
-        assertEquals(listOf(1, 3, 4), plan.selectedIndices)
+        // Ordered shortest-to-longest: 30gb (1m), subs_variant (12m), helium (12m); P1Y-recurring & installment excluded.
+        assertEquals(listOf(4, 3, 1), plan.selectedIndices)
         assertEquals(listOf("g1.play.2tb.ai", "g1.2tb.1year_eft"), plan.missingProducts)
         assertEquals(listOf("g1.30gb.1month_eft"), plan.fallbackProducts)
+        assertNull(MultiCartPolicy.validate(plan.selectedIndices.map(candidates::get)))
+    }
+
+    @Test
+    fun picksTrueLongestOfferAndSortsMultiLineCheckoutShortestToLongest() {
+        val mixed = listOf(
+            item("g1.2tb.ai.12months_ip_75p", firstMicros = 4_990_000L, firstPeriod = "P1Y"),
+            item("g1.2tb.ai.2months_eft", firstMicros = 0L, firstPeriod = "P2M"),
+            item("g1.2tb.ai.subs_variant", offerId = "12months-eft", firstMicros = 0L, firstPeriod = "P1Y"),
+            item("g1.play.2tb.ai", offerId = "eft-3mo", firstMicros = 0L, firstPeriod = "P3M"),
+        )
+        assertEquals(2, MultiCartPolicy.longestOfferIndex(mixed))
+        assertEquals(listOf(1, 3, 2, 0), MultiCartPolicy.sortIndicesForMultiLine(mixed))
     }
 }

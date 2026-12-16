@@ -393,4 +393,34 @@ class TrialStackPolicyTest {
         assertEquals("fresh_2m", match.matched.first().offerToken)
         assertEquals(listOf("g1.2tb.ai.subs_variant"), match.missingProductIds)
     }
+
+    @Test
+    fun buildsOrderedIndiaSequentialQueueKeepingAllSubsVariantOffersAndDistinctSkus() {
+        assertTrue(TrialStackPolicy.extendedProCandidateSkus.contains("g1.2tb.ai.12months_eft.1"))
+        assertTrue(TrialStackPolicy.extendedProCandidateSkus.contains("g1.2tb.ai.3months_eft.22"))
+        val scan = listOf(
+            candidate("g1.play.2tb.ai", "P3M", offerId = "eft-3mo", offerToken = "t_play3m"),
+            candidate("g1.2tb.ai.subs_variant", "P6M", offerId = "6months-eft-2", offerToken = "t_sv6b"),
+            candidate("g1.2tb.ai.subs_variant", "P1Y", offerId = "12months-eft", offerToken = "t_sv12"),
+            candidate("g1.2tb.ai.subs_variant", "P6M", offerId = "6months-eft", offerToken = "t_sv6a"),
+            candidate("g1.2tb.ai.12months_eft.1", "P1Y", offerId = "eft-12months", offerToken = "t_oem12"),
+            candidate("g1.2tb.ai.15months_eft", "P15M", offerId = "eft-15months", offerToken = "t_15m"),
+            candidate("g1.play.helium", "P1Y", offerId = "eft-12mo", offerToken = "t_h12"),
+            candidate("g1.2tb.ai.12months_ip_75p", "P1M", offerId = "introprice", offerToken = "t_paid", micros = 4_990_000L),
+        )
+        val queue = TrialStackPolicy.selectSequentialQueue(scan)
+        assertEquals(
+            listOf(
+                "g1.2tb.ai.subs_variant:12months-eft",
+                "g1.2tb.ai.subs_variant:6months-eft",
+                "g1.2tb.ai.subs_variant:6months-eft-2",
+                "g1.2tb.ai.12months_eft.1:eft-12months",
+                "g1.play.2tb.ai:eft-3mo",
+                "g1.play.helium:eft-12mo",
+            ),
+            queue.map { "${it.productId}:${it.offerId}" },
+        )
+        val aiProOnly = TrialStackPolicy.selectSequentialQueue(scan, preferredFamily = TrialTierFamily.AI_PRO)
+        assertFalse(aiProOnly.any { it.productId == "g1.play.helium" })
+    }
 }

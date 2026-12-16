@@ -21,6 +21,12 @@ internal data class MultiCartItem(
 
     val currencyCode: String
         get() = phases.firstNotNullOfOrNull { it.currencyCode.trim().uppercase().takeIf(String::isNotEmpty) }.orEmpty()
+
+    val isFreeFirstPhase: Boolean
+        get() = phases.firstOrNull()?.amountMicros == 0L
+
+    val firstPhaseMonths: Double
+        get() = TrialStackPolicy.periodToMonths(phases.firstOrNull()?.billingPeriod)
 }
 
 /**
@@ -131,26 +137,64 @@ internal object MultiCartPolicy {
         return bytes.joinToString("") { "%02x".format(it) }
     }
 
+    /**
+     * Picks the single highest-value offer (free trial before paid, then longest first-phase duration)
+     * for single-SKU fallback on regions where Play blocks multi-line subscription carts (IN/KR).
+     */
+    fun longestOfferIndex(items: List<MultiCartItem>): Int {
+        if (items.isEmpty()) return -1
+        return items.indices.maxWithOrNull(
+            compareBy<Int> { if (items[it].isFreeFirstPhase) 1 else 0 }
+                .thenBy { items[it].firstPhaseMonths }
+                .thenByDescending { it },
+        ) ?: 0
+    }
+
+    /**
+     * Orders multi-line checkout items shortest-to-longest by first phase (matching Play's
+     * multi-trial convention, putting free trials before paid lines).
+     */
+    fun sortIndicesForMultiLine(items: List<MultiCartItem>): List<Int> = items.indices.sortedWith(
+        compareBy<Int> { if (items[it].isFreeFirstPhase) 0 else 1 }
+            .thenBy { items[it].firstPhaseMonths }
+            .thenBy { items[it].productId.lowercase() },
+    )
+
     fun selectMegaCart(candidates: List<MultiCartItem>, safe: Boolean): MegaCartPlan {
         val wanted = megaCartProductIds(safe)
         val byProduct = megaCartCatalog.associateBy { it.productId }
+        val eligible = candidates.withIndex().filter { (_, item) ->
+            item.offerToken.isNotBlank() &&
+                item.phases.isNotEmpty() &&
+                item.phases.first().amountMicros == 0L &&
+                !item.hasInstallmentPlan &&
+                item.recurringPeriod.isNotEmpty()
+        }
+        val targetRecurring = if (eligible.any { it.value.recurringPeriod == "P1M" }) {
+            "P1M"
+        } else {
+            eligible.groupBy { it.value.recurringPeriod }
+                .maxWithOrNull(
+                    compareBy<Map.Entry<String, List<IndexedValue<MultiCartItem>>>> {
+                        it.value.map { v -> v.value.productId.lowercase() }.distinct().size
+                    }.thenBy { it.key },
+                )
+                ?.key
+                .orEmpty()
+        }
         val chosen = mutableListOf<Int>()
         val missing = mutableListOf<String>()
         val fallback = mutableListOf<String>()
         for (productId in wanted) {
             val expected = byProduct.getValue(productId)
-            val matches = candidates.withIndex().filter { (_, item) ->
+            val matches = eligible.filter { (_, item) ->
                 item.productId.equals(productId, ignoreCase = true) &&
-                    item.offerToken.isNotBlank() &&
-                    item.phases.isNotEmpty()
+                    (targetRecurring.isEmpty() || item.recurringPeriod == targetRecurring)
             }
             val preferred = matches.firstOrNull { (_, item) ->
-                item.offerId.equals(expected.preferredOfferId, ignoreCase = true) &&
-                    item.phases.first().amountMicros == 0L
+                item.offerId.equals(expected.preferredOfferId, ignoreCase = true)
             }
-            val selected = preferred ?: matches.firstOrNull { (_, item) ->
-                item.phases.first().amountMicros == 0L
-            }
+            val selected = preferred ?: matches.firstOrNull()
             if (selected == null) {
                 missing.add(productId)
             } else {
@@ -158,6 +202,10 @@ internal object MultiCartPolicy {
                 if (preferred == null) fallback.add(productId)
             }
         }
-        return MegaCartPlan(chosen, missing, fallback)
+        val orderedChosen = chosen.sortedWith(
+            compareBy<Int> { candidates[it].firstPhaseMonths }
+                .thenBy { candidates[it].productId.lowercase() },
+        )
+        return MegaCartPlan(orderedChosen, missing, fallback)
     }
 }

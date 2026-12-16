@@ -102,9 +102,14 @@ internal object SubscriptionPolicy {
 
     fun recordHarvestedJson(rawJson: String?): Boolean {
         val parsed = parsePurchaseJson(rawJson) ?: return false
-        if (!parsed.isPurchased && !parsed.isPending) return false
-        val previous = harvestedByToken.put(parsed.purchaseToken, parsed)
-        return previous == null || previous != parsed
+        return recordObservedPurchase(parsed)
+    }
+
+    fun recordObservedPurchase(record: SubscriptionRecord): Boolean {
+        if (record.packageName != GOOGLE_ONE_PACKAGE || record.purchaseToken.length < 16) return false
+        if (!record.isPurchased && !record.isPending) return false
+        val previous = harvestedByToken.put(record.purchaseToken, record)
+        return previous == null || previous != record
     }
 
     fun harvestedRecords(): List<SubscriptionRecord> = harvestedByToken.values

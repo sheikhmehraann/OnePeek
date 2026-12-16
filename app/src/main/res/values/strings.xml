@@ -285,4 +285,14 @@
     <string name="action_account">Account</string>
     <string name="action_diagnostics">Diagnostics</string>
     <string name="offer_free_until">free until %1$s</string>
+    <string name="discovery_ai_pro_oem_pools">AI Pro OEM numbered EFT pools (%1$d)</string>
+    <string name="action_seq_queue">Sequential Queue (IN)</string>
+    <string name="action_next_seq_step">Next Step (%1$d/%2$d)</string>
+    <string name="action_change_mode">Mode (%1$s)</string>
+    <string name="action_try_next_step">Try Next Step (%1$d/%2$d)</string>
+    <string name="action_bisect_first_half">Try First Half (%1$d)</string>
+    <string name="multi_cart_failure_message">Account: %1$s\nPlay country: %2$s\n\nGoogle Play returned %3$s for this %4$d-SKU cart:\n%5$s\n\nOn IN/KR accounts, Play blocks multi-line subscription carts — tap Sequential Queue (IN) to stack these SKUs 1-by-1 with mode 5, or bisect the cart.</string>
+    <string name="seq_step_failure_message">Account: %1$s\nPlay country: %2$s\nStep %3$d/%4$d: %5$s (%6$s)\nMode: %7$s\n\nGoogle Play returned %8$s.\n\nTry the next offer in the queue, switch replacement mode, or verify your active subscription token.</string>
+    <string name="seq_queue_title">Sequential Stack Queue (%1$d steps)</string>
+    <string name="seq_queue_empty">No eligible free-trial offers were returned for %1$s on %2$s.\n\nRun India Trials &amp; Winback for paid intro promos (e.g. g1.2tb.ai.12months_ip_75p) or switch account.</string>
 </resources>
