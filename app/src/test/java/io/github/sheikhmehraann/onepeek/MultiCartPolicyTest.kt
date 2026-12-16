@@ -108,4 +108,38 @@ class MultiCartPolicyTest {
         assertEquals(2, MultiCartPolicy.longestOfferIndex(mixed))
         assertEquals(listOf(1, 3, 2, 0), MultiCartPolicy.sortIndicesForMultiLine(mixed))
     }
+
+    @Test
+    fun deduplicatesPickerFiltersConflictSkusAndSelectsMinimalSafePair() {
+        val scan = listOf(
+            item("g1.2tb.ai.subs_variant", offerId = "12months-eft", firstPeriod = "P1Y"),
+            item("g1.2tb.ai.subs_variant", offerId = "6months-eft", firstPeriod = "P6M"),
+            item("g1.2tb.ai.12months_eft.2", offerId = "eft-12months", firstPeriod = "P1Y"),
+            item("g1.2tb.ai.15months_eft", offerId = "eft-15months", firstPeriod = "P15M"),
+            item("g1.2tb.ai.2months_eft", offerId = "eft-2months", firstPeriod = "P2M"),
+            item("g1.play.2tb.ai", offerId = "eft-3mo", firstPeriod = "P3M"),
+            item("g1.2tb.ai.12months_eft", offerId = "eft-12months", firstPeriod = "P1Y"),
+            item("g1.2tb.ai.annual", offerId = "eft-annual", firstPeriod = "P1M", recurringPeriod = "P1Y"),
+        )
+        val picker = MultiCartPolicy.selectPickerIndices(scan)
+        // Deduped by productId, P1M-only, 15m excluded, safe clean SKUs before gated (subs_variant, .2 OEM).
+        assertEquals(
+            listOf(
+                "g1.2tb.ai.2months_eft",
+                "g1.play.2tb.ai",
+                "g1.2tb.ai.12months_eft",
+                "g1.2tb.ai.12months_eft.2",
+                "g1.2tb.ai.subs_variant",
+            ),
+            picker.map { scan[it].productId },
+        )
+        val pickedItems = picker.map(scan::get)
+        val clean = MultiCartPolicy.stripConflictIndices(pickedItems)
+        assertEquals(
+            listOf("g1.2tb.ai.2months_eft", "g1.play.2tb.ai", "g1.2tb.ai.12months_eft"),
+            clean.map { pickedItems[it].productId },
+        )
+        val pair = MultiCartPolicy.minimalSafePairIndices(pickedItems)
+        assertEquals(listOf("g1.2tb.ai.2months_eft", "g1.2tb.ai.12months_eft"), pair.map { pickedItems[it].productId })
+    }
 }

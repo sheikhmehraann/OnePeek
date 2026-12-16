@@ -160,6 +160,102 @@ internal object MultiCartPolicy {
             .thenBy { items[it].productId.lowercase() },
     )
 
+    private val oemNumberedSuffixRegex = Regex("\\.\\d{1,2}$")
+
+    /**
+     * Identifies SKUs that frequently poison Play multi-line carts (student SheerID gates,
+     * subs_variant EFT chains, 15m/18m long trials, and OEM numbered .1..N pools).
+     */
+    fun isHighConflictSku(productId: String): Boolean {
+        val low = productId.trim().lowercase()
+        return TrialStackPolicy.isHighConflictSku(low) ||
+            low == TrialStackPolicy.P15M_PRODUCT_ID ||
+            low == TrialStackPolicy.P18M_PRODUCT_ID ||
+            oemNumberedSuffixRegex.containsMatchIn(low)
+    }
+
+    /**
+     * Returns indices in [items] after dropping high-conflict/gated SKUs and 15m/18m offers,
+     * preserving shortest-to-longest multi-line ordering.
+     */
+    fun stripConflictIndices(items: List<MultiCartItem>): List<Int> = items.indices.filter { idx ->
+        val item = items[idx]
+        !isHighConflictSku(item.productId) &&
+            !item.hasInstallmentPlan &&
+            kotlin.math.abs(item.firstPhaseMonths - 15.0) >= 0.01 &&
+            kotlin.math.abs(item.firstPhaseMonths - 18.0) >= 0.01
+    }
+
+    /**
+     * Picks the 2 cleanest distinct SKUs (preferring shortest + longest non-conflict P1M free trials)
+     * to isolate whether Google Play is rejecting a single poison SKU or blocking multi-line by region.
+     */
+    fun minimalSafePairIndices(items: List<MultiCartItem>): List<Int> {
+        if (items.size <= 2) return items.indices.toList()
+        val clean = stripConflictIndices(items).ifEmpty { items.indices.toList() }
+        val sorted = clean.sortedWith(
+            compareBy<Int> { if (items[it].isFreeFirstPhase) 0 else 1 }
+                .thenBy { items[it].firstPhaseMonths }
+                .thenBy { items[it].productId.lowercase() },
+        )
+        if (sorted.size <= 2) return sorted
+        return listOf(sorted.first(), sorted.last())
+    }
+
+    /**
+     * Builds a deduplicated (1 offer per productId), consistent-recurrence free-trial list
+     * for Custom Multi-SKU Cart picking so duplicate offers and mixed P1M/P1Y lines cannot
+     * break validation or poison checkout.
+     */
+    fun selectPickerIndices(
+        items: List<MultiCartItem>,
+        includeRiskyLong: Boolean = false,
+    ): List<Int> {
+        val eligible = items.indices.filter { idx ->
+            val item = items[idx]
+            val months = item.firstPhaseMonths
+            val risky = kotlin.math.abs(months - 15.0) < 0.01 ||
+                kotlin.math.abs(months - 18.0) < 0.01 ||
+                item.productId.equals(TrialStackPolicy.P15M_PRODUCT_ID, ignoreCase = true) ||
+                item.productId.equals(TrialStackPolicy.P18M_PRODUCT_ID, ignoreCase = true)
+            item.productId.isNotBlank() &&
+                item.offerToken.isNotBlank() &&
+                item.phases.isNotEmpty() &&
+                item.isFreeFirstPhase &&
+                !item.hasInstallmentPlan &&
+                item.recurringPeriod.isNotEmpty() &&
+                months > 0.0 &&
+                (includeRiskyLong || !risky)
+        }
+        if (eligible.isEmpty()) return emptyList()
+        val targetRecurring = if (eligible.any { items[it].recurringPeriod == "P1M" }) {
+            "P1M"
+        } else {
+            eligible.groupBy { items[it].recurringPeriod }
+                .maxWithOrNull(
+                    compareBy<Map.Entry<String, List<Int>>> { entry ->
+                        entry.value.map { items[it].productId.lowercase() }.distinct().size
+                    }.thenBy { it.key },
+                )
+                ?.key
+                .orEmpty()
+        }
+        val bestByProduct = LinkedHashMap<String, Int>()
+        for (idx in eligible) {
+            val item = items[idx]
+            if (targetRecurring.isNotEmpty() && item.recurringPeriod != targetRecurring) continue
+            val key = item.productId.lowercase()
+            if (key !in bestByProduct) {
+                bestByProduct[key] = idx
+            }
+        }
+        return bestByProduct.values.sortedWith(
+            compareBy<Int> { if (isHighConflictSku(items[it].productId)) 1 else 0 }
+                .thenBy { items[it].firstPhaseMonths }
+                .thenBy { items[it].productId.lowercase() },
+        )
+    }
+
     fun selectMegaCart(candidates: List<MultiCartItem>, safe: Boolean): MegaCartPlan {
         val wanted = megaCartProductIds(safe)
         val byProduct = megaCartCatalog.associateBy { it.productId }

@@ -429,5 +429,15 @@ internal object ModuleResources {
         R.string.seq_ack_wait_message to "Your previous checkout (%1\$s) is purchased in Google Play, but Google One has not acknowledged it yet.\n\nLaunching the next mode=5 step before acknowledgment fails with \"item not available\". Wait 5-10 seconds and tap Recheck & Continue.",
         R.string.action_recheck_continue to "Recheck & Continue",
         R.string.action_try_mode5_anyway to "Try mode=5 Anyway",
+        R.string.menu_multi_sku_hub to "Multi-SKU Cart (Safe & Custom)",
+        R.string.multi_sku_hub_title to "Multi-SKU Free-Trial Cart",
+        R.string.multi_sku_hub_core_pro to "Core Pro Multi-SKU Stack (17 clean SKUs, 1 batch)",
+        R.string.multi_sku_hub_safe_mega to "Safe Cross-Tier Mega-Cart (1 per tier)",
+        R.string.multi_sku_hub_custom_all to "Custom Multi-SKU Picker (All Tiers, deduped P1M)",
+        R.string.multi_sku_hub_in_sequential to "India / Korea Fallback: Same-SKU Sequential Chains",
+        R.string.action_drop_gated_skus to "Drop Gated SKUs (%1\$d)",
+        R.string.action_test_safe_pair to "Test 2-SKU Pair",
+        R.string.multi_cart_partial_refresh_message to "Some selected SKUs are no longer eligible on fresh Play refresh: %1\$s.\n\nContinue Multi-SKU checkout with the %2\$d remaining verified SKUs?",
+        R.string.multi_cart_existing_sub_block to "Google Play shows an active Google One subscription on this account:\n%1\$s\n\nPlay rejects Multi-SKU new-subscription carts while an existing Google One subscription is active. Switch to a clean account or use Sequential Same-SKU Stack.",
     )
 }
