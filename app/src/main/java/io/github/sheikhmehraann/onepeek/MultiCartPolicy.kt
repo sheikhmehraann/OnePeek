@@ -29,11 +29,13 @@ internal data class MultiCartItem(
     val firstPhaseMonths: Double
         get() = TrialStackPolicy.periodToMonths(phases.firstOrNull()?.billingPeriod)
 
-    /** True when a $0 offer has no promotional/EFT/OEM/student gate tags (highest Multi-SKU success rate). */
+    /** True when a $0 offer has no promotional/EFT/OEM/winback/student gate tags (highest Multi-SKU success rate). */
     val isOpenUnrestricted: Boolean
         get() {
             if (!isFreeFirstPhase) return false
             if ("student" in productId.lowercase()) return false
+            if (MultiCartPolicy.isWinbackSku(productId)) return false
+            if (MultiCartPolicy.isOemNumberedSku(productId)) return false
             val candidate = TrialStackCandidate(
                 productId = productId,
                 offerId = offerId,
@@ -273,16 +275,22 @@ internal object MultiCartPolicy {
 
     fun isOemNumberedSku(productId: String): Boolean = oemNumberedSuffixRegex.containsMatchIn(productId.trim().lowercase())
 
+    fun isWinbackSku(productId: String): Boolean {
+        val low = productId.trim().lowercase()
+        return low.endsWith(".wb") || ".wb." in low || "winback" in low
+    }
+
     /**
-     * Identifies SKUs that frequently poison Play multi-line carts (student SheerID gates,
-     * subs_variant EFT chains, 15m/18m long trials, and OEM numbered .1..N pools).
+     * Identifies SKUs that frequently reject with USER_INELIGIBLE or poison Play multi-line carts
+     * (winback .wb for churned subscribers only, student SheerID gates, subs_variant EFT chains,
+     * 15m/18m long trials, and OEM numbered .1..N pools).
      */
     fun isHighConflictSku(productId: String): Boolean {
         val low = productId.trim().lowercase()
-        if (low in TrialStackPolicy.verifiedLiveNumberedAiProSkus) return false
         return TrialStackPolicy.isHighConflictSku(low) ||
             low == TrialStackPolicy.P15M_PRODUCT_ID ||
             low == TrialStackPolicy.P18M_PRODUCT_ID ||
+            isWinbackSku(low) ||
             isOemNumberedSku(low)
     }
 

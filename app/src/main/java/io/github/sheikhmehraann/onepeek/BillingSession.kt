@@ -1186,16 +1186,29 @@ internal class BillingSession(activity: Activity) {
             return
         }
         val hasVerifiedOk = verifiedOkProducts.any { ok -> candidates.any { it.product.productId == ok } }
+        val hasOpenUnrestricted = candidates.any { offer ->
+            val pid = offer.product.productId
+            pid !in failedProducts && toMultiCartItem(offer).isOpenUnrestricted
+        }
         var defaultCount = 0
         val checked = BooleanArray(candidates.size) { index ->
-            val productId = candidates[index].product.productId
+            val offer = candidates[index]
+            val productId = offer.product.productId
             if (productId in failedProducts) {
                 false
             } else if (hasVerifiedOk) {
                 productId in verifiedOkProducts
+            } else if (hasOpenUnrestricted) {
+                val open = toMultiCartItem(offer).isOpenUnrestricted
+                if (open && defaultCount < 7) {
+                    defaultCount += 1
+                    true
+                } else {
+                    false
+                }
             } else {
                 val clean = !MultiCartPolicy.isHighConflictSku(productId)
-                if (clean && defaultCount < 10) {
+                if (clean && defaultCount < 7) {
                     defaultCount += 1
                     true
                 } else {
@@ -1214,6 +1227,8 @@ internal class BillingSession(activity: Activity) {
             }
             val riskTag = when {
                 item.isOpenUnrestricted -> "/OPEN"
+                MultiCartPolicy.isWinbackSku(offer.product.productId) -> "/WINBACK"
+                MultiCartPolicy.isOemNumberedSku(offer.product.productId) -> "/OEM"
                 MultiCartPolicy.isHighConflictSku(offer.product.productId) -> "/GATED"
                 else -> "/SAFE"
             }
@@ -4199,6 +4214,11 @@ internal class BillingSession(activity: Activity) {
                     verifiedOkProducts = failedCart.verifiedOkProducts,
                     failedProducts = updatedFailed,
                 )
+            },
+        )
+        actions.add(
+            text(activity, R.string.action_account) to {
+                showAccountPicker(activity, id, emptyList(), FilterMode.FREE_TRIALS, rescanOnSelect = false)
             },
         )
         actions.add(

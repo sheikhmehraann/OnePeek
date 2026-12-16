@@ -116,7 +116,7 @@ class MultiCartPolicyTest {
         val scan = listOf(
             item("g1.2tb.ai.subs_variant", offerId = "12months-eft", firstPeriod = "P1Y"),
             item("g1.2tb.ai.subs_variant", offerId = "6months-eft", firstPeriod = "P6M"),
-            item("g1.2tb.ai.3months_eft.22", offerId = "eft-3months", firstPeriod = "P3M"),
+            item("g1.2tb.ai.1month_eft.wb", offerId = "eft-1month", firstPeriod = "P1M"),
             item("g1.2tb.ai.12months_eft.3", offerId = "eft-12months", firstPeriod = "P1Y"),
             item("g1.2tb.ai.15months_eft", offerId = "eft-15months", firstPeriod = "P15M"),
             item("g1.2tb.ai.2months_eft", offerId = "eft-2months", firstPeriod = "P2M"),
@@ -125,14 +125,14 @@ class MultiCartPolicyTest {
             item("g1.2tb.ai.annual.1month_eft", offerId = "eft-1month", firstPeriod = "P4W3D", recurringPeriod = "P1Y"),
         )
         val picker = MultiCartPolicy.selectPickerIndices(scan)
-        // Deduped by productId, P1M-only, 15m excluded, verified .3 AI Pro stays SAFE, unverified .22 & subs_variant are GATED.
+        // Deduped by productId, P1M-only, 15m excluded, clean core SKUs before winback (.wb), OEM (.3), and subs_variant.
         assertEquals(
             listOf(
                 "g1.2tb.ai.2months_eft",
                 "g1.play.2tb.ai",
                 "g1.2tb.ai.12months_eft",
+                "g1.2tb.ai.1month_eft.wb",
                 "g1.2tb.ai.12months_eft.3",
-                "g1.2tb.ai.3months_eft.22",
                 "g1.2tb.ai.subs_variant",
             ),
             picker.map { scan[it].productId },
@@ -144,12 +144,14 @@ class MultiCartPolicyTest {
                 "g1.2tb.ai.2months_eft",
                 "g1.play.2tb.ai",
                 "g1.2tb.ai.12months_eft",
-                "g1.2tb.ai.12months_eft.3",
             ),
             clean.map { pickedItems[it].productId },
         )
+        assertTrue(MultiCartPolicy.isWinbackSku("g1.2tb.ai.1month_eft.wb"))
+        assertFalse(MultiCartPolicy.isWinbackSku("g1.2tb.ai.1month_eft"))
+        assertFalse(item("g1.2tb.ai.1month_eft.wb", offerId = "eft-1month", firstPeriod = "P1M", offerTags = emptyList()).isOpenUnrestricted)
         val pair = MultiCartPolicy.minimalSafePairIndices(pickedItems)
-        assertEquals(listOf("g1.2tb.ai.2months_eft", "g1.2tb.ai.12months_eft.3"), pair.map { pickedItems[it].productId })
+        assertEquals(listOf("g1.2tb.ai.2months_eft", "g1.2tb.ai.12months_eft"), pair.map { pickedItems[it].productId })
         assertEquals(listOf(3, 4, 5), MultiCartPolicy.secondHalfIndices(pickedItems))
 
         val p1yPicker = MultiCartPolicy.selectPickerIndices(scan, targetRecurringPeriod = "P1Y")
