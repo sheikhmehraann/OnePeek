@@ -5,7 +5,23 @@ package io.github.sheikhmehraann.onepeek
  * Names are guesses built from observed naming patterns; Play decides which exist.
  */
 internal object SkuDiscovery {
-    enum class Family { FREE_TRIAL, INTRO_PRICE }
+    enum class Family { ARCHIVE_SWEEP, ULTRA_PROMO_MATRIX, FREE_TRIAL, INTRO_PRICE }
+
+    private val sweepSizes = listOf("30gb", "100gb", "200gb", "2tb", "5tb", "10tb", "20tb", "30tb", "helium")
+    private val sweepSuffixes = listOf(
+        "", ".annual", ".v2", ".ai", ".ai.annual", ".ai.subs_variant", ".subs_variant",
+        ".1month_eft", ".3months_eft", ".6months_eft", ".12months_eft",
+        ".1month_eft.wb", ".3months_ip_90p", ".3months_ip_85p", ".3months_ip_80p",
+        ".3months_ip_75p", ".3months_ip_90p.acq", ".3months_ip_85p.acq", ".3months_ip_83p.acq",
+        ".3months_ip_75p.acq",
+    )
+    private val ultraMatrixBases = listOf(
+        "g1.20tb", "g1.20tb.v2", "g1.30tb", "g1.play.20tb", "g1.ai.pro",
+        "g1.play.ai.pro", "g1.30tb.ai", "g1.20tb.ai", "g1.ai.ultra", "g1.play.ai.ultra",
+    )
+    private val ultraMatrixDiscounts = listOf(
+        "40p", "45p", "50p", "55p", "60p", "65p", "70p", "75p", "80p", "83p", "85p", "88p", "90p", "95p", "97p", "100p",
+    )
 
     private val tiers = listOf(
         "2tb.ai", "play.2tb.ai", "2tb.ai.subs_variant", "5tb.ai", "ai.pro",
@@ -82,10 +98,30 @@ internal object SkuDiscovery {
         }
     }
 
+    private fun archiveSweep() = sequence {
+        for (size in sweepSizes) {
+            for (suffix in sweepSuffixes) yield("g1.$size$suffix")
+        }
+        for (size in listOf("2tb", "5tb", "10tb", "20tb", "30tb")) {
+            for (period in listOf("1month", "3month", "6month", "12month")) yield("g1.play.$size.$period")
+        }
+    }
+
+    private fun ultraPromoMatrix() = sequence {
+        for (base in ultraMatrixBases) {
+            for (discount in ultraMatrixDiscounts) {
+                yield("$base.3months_ip_$discount.acq")
+                yield("$base.3months_ip_$discount")
+            }
+        }
+    }
+
     /** Generated names not already in [known], priority patterns first. */
     fun candidates(family: Family, known: Collection<String>): List<String> {
         val knownSet = known.toHashSet()
         val generated = when (family) {
+            Family.ARCHIVE_SWEEP -> archiveSweep()
+            Family.ULTRA_PROMO_MATRIX -> ultraPromoMatrix()
             Family.FREE_TRIAL -> priorityFree() + free()
             Family.INTRO_PRICE -> priorityPaid() + paid()
         }

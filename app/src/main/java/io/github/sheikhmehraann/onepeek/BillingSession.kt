@@ -217,10 +217,12 @@ internal class BillingSession(activity: Activity) {
         syncObservedAccount(activity)
 
         val quickSkus = SkuCatalog.quickSkus()
+        val indiaSkus = SkuCatalog.indiaScanSkus()
         val ultraSkus = SkuCatalog.ultraScanSkus()
         val allSkus = SkuCatalog.allSkus()
         val entries = arrayOf(
             text(activity, R.string.menu_quick_scan, quickSkus.size),
+            text(activity, R.string.menu_india_scan, indiaSkus.size),
             text(activity, R.string.menu_ultra_scan, ultraSkus.size),
             text(activity, R.string.menu_full_scan, allSkus.size),
             text(activity, R.string.menu_stack_trials),
@@ -240,19 +242,20 @@ internal class BillingSession(activity: Activity) {
             .setItems(entries) { _, index ->
                 when (index) {
                     0 -> scanSkus(quickSkus, text(activity, R.string.scan_label_quick))
-                    1 -> scanSkus(ultraSkus, text(activity, R.string.scan_label_ultra))
-                    2 -> scanSkus(allSkus, text(activity, R.string.scan_label_full))
-                    3 -> startTrialStackFlow()
-                    4 -> startSequentialProStackFlow()
-                    5 -> showUltraBundlePicker(activity)
-                    6 -> startProToUltraUpgrade()
-                    7 -> showPlanAMenu()
-                    8 -> showCustomSkuDialog(activity)
-                    9 -> showDiscoveryScanPicker(activity)
-                    10 -> showAccountPicker(activity, requestId, emptyList(), FilterMode.ALL, rescanOnSelect = false)
-                    11 -> queryActiveSubscriptions()
-                    12 -> showPaymentsGuide(activity)
-                    13 -> showDiagnostics()
+                    1 -> scanSkus(indiaSkus, text(activity, R.string.scan_label_india))
+                    2 -> scanSkus(ultraSkus, text(activity, R.string.scan_label_ultra))
+                    3 -> scanSkus(allSkus, text(activity, R.string.scan_label_full))
+                    4 -> startTrialStackFlow()
+                    5 -> showSequentialStackPicker(activity)
+                    6 -> showUltraBundlePicker(activity)
+                    7 -> startProToUltraUpgrade()
+                    8 -> showPlanAMenu()
+                    9 -> showCustomSkuDialog(activity)
+                    10 -> showDiscoveryScanPicker(activity)
+                    11 -> showAccountPicker(activity, requestId, emptyList(), FilterMode.ALL, rescanOnSelect = false)
+                    12 -> queryActiveSubscriptions()
+                    13 -> showPaymentsGuide(activity)
+                    14 -> showDiagnostics()
                 }
             }
             .setNegativeButton(text(activity, R.string.action_close), null)
@@ -692,6 +695,25 @@ internal class BillingSession(activity: Activity) {
         )
     }
 
+    private fun recordPlayCompatibility(context: Context, billing: BillingClient) {
+        val playVersion = runCatching {
+            val info = context.packageManager.getPackageInfo("com.android.vending", 0)
+            val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                info.longVersionCode
+            } else {
+                @Suppress("DEPRECATION")
+                info.versionCode.toLong()
+            }
+            "${info.versionName ?: "unknown"} ($code)"
+        }.getOrDefault("unknown")
+        val subs = runCatching { billing.isFeatureSupported(BillingClient.FeatureType.SUBSCRIPTIONS).responseCode }.getOrNull()
+        val details = runCatching { billing.isFeatureSupported(BillingClient.FeatureType.PRODUCT_DETAILS).responseCode }.getOrNull()
+        val update = runCatching { billing.isFeatureSupported(BillingClient.FeatureType.SUBSCRIPTIONS_UPDATE).responseCode }.getOrNull()
+        HookDiagnostics.recordPlayCompatibility(
+            "$playVersion | SUBS=${subs ?: "?"} DETAILS=${details ?: "?"} UPDATE=${update ?: "?"}",
+        )
+    }
+
     private fun fetchBillingCountry(billing: BillingClient) {
         if (cachedCountryCode != null) return
         runCatching {
@@ -804,6 +826,7 @@ internal class BillingSession(activity: Activity) {
                             uiHandler.removeCallbacks(watchdog)
                             if (!isCurrent(id)) return@post
                             if (result.responseCode == BillingClient.BillingResponseCode.OK) {
+                                recordPlayCompatibility(activity.applicationContext, billing)
                                 if (fetchCountry) fetchBillingCountry(billing)
                                 onReady(billing)
                             } else {
@@ -1139,17 +1162,26 @@ internal class BillingSession(activity: Activity) {
 
     private fun showDiscoveryScanPicker(activity: Activity) {
         val known = SkuCatalog.allSkus()
+        val sweep = SkuDiscovery.candidates(SkuDiscovery.Family.ARCHIVE_SWEEP, known)
+        val ultraMatrix = SkuDiscovery.candidates(SkuDiscovery.Family.ULTRA_PROMO_MATRIX, known)
         val free = SkuDiscovery.candidates(SkuDiscovery.Family.FREE_TRIAL, known)
         val intro = SkuDiscovery.candidates(SkuDiscovery.Family.INTRO_PRICE, known)
         AlertDialog.Builder(activity)
             .setTitle(text(activity, R.string.discovery_title))
             .setItems(
                 arrayOf(
+                    text(activity, R.string.discovery_archive_sweep, sweep.size),
+                    text(activity, R.string.discovery_ultra_matrix, ultraMatrix.size),
                     text(activity, R.string.discovery_free, free.size),
                     text(activity, R.string.discovery_intro, intro.size),
                 ),
             ) { _, index ->
-                val skus = if (index == 0) free else intro
+                val skus = when (index) {
+                    0 -> sweep
+                    1 -> ultraMatrix
+                    2 -> free
+                    else -> intro
+                }
                 scanSkus(skus, text(activity, R.string.scan_label_discovery))
             }
             .setNegativeButton(text(activity, R.string.action_cancel), null)
@@ -1246,6 +1278,7 @@ internal class BillingSession(activity: Activity) {
                             id,
                             offer,
                             ReplacementRequest(source, BillingFlowParams.SubscriptionUpdateParams.ReplacementMode.CHARGE_FULL_PRICE),
+                            verifyUnchangedPrice = true,
                         )
                     }
                     .show()
@@ -1499,11 +1532,12 @@ internal class BillingSession(activity: Activity) {
         id: Int,
         offer: OfferEntry,
         replacement: ReplacementRequest?,
+        verifyUnchangedPrice: Boolean = false,
     ) {
         if (!isCurrent(id) || activity.isFinishing || activity.isDestroyed) return
         withReadyBilling(activity, id) { billing ->
             if (replacement == null) {
-                refreshOfferAndLaunch(activity, billing, id, offer, replacement = null)
+                refreshOfferAndLaunch(activity, billing, id, offer, replacement = null, verifyUnchangedPrice = verifyUnchangedPrice)
                 return@withReadyBilling
             }
             queryGoogleOneRecords(billing, id) { ok, records ->
@@ -1513,7 +1547,7 @@ internal class BillingSession(activity: Activity) {
                     showErrorDialog(id, text(activity, R.string.replace_changed))
                     return@queryGoogleOneRecords
                 }
-                refreshOfferAndLaunch(activity, billing, id, offer, replacement)
+                refreshOfferAndLaunch(activity, billing, id, offer, replacement, verifyUnchangedPrice = verifyUnchangedPrice)
             }
         }
     }
@@ -1524,13 +1558,18 @@ internal class BillingSession(activity: Activity) {
         id: Int,
         offer: OfferEntry,
         replacement: ReplacementRequest?,
+        verifyUnchangedPrice: Boolean = false,
     ) {
         if (!isCurrent(id) || activity.isFinishing || activity.isDestroyed) return
         toastShort(R.string.status_refreshing_offer)
         val done = AtomicBoolean(false)
         val watchdog = Runnable {
             if (!done.compareAndSet(false, true)) return@Runnable
-            launchBillingFlowDirect(activity, billing, id, offer, replacement)
+            if (verifyUnchangedPrice) {
+                showErrorDialog(id, text(activity, R.string.error_query_timeout))
+            } else {
+                launchBillingFlowDirect(activity, billing, id, offer, replacement)
+            }
         }
         uiHandler.postDelayed(watchdog, BatchPolicy.BATCH_TIMEOUT_MS)
 
@@ -1550,7 +1589,11 @@ internal class BillingSession(activity: Activity) {
                         uiHandler.removeCallbacks(watchdog)
                         if (!isCurrent(id)) return@post
                         if (result.responseCode != BillingClient.BillingResponseCode.OK) {
-                            launchBillingFlowDirect(activity, billing, id, offer, replacement)
+                            if (verifyUnchangedPrice) {
+                                showErrorDialog(id, text(activity, R.string.error_query_failed, result.responseCode, result.debugMessage))
+                            } else {
+                                launchBillingFlowDirect(activity, billing, id, offer, replacement)
+                            }
                             return@post
                         }
                         val freshProduct = queryResult.productDetailsList.firstOrNull { it.productId == offer.product.productId }
@@ -1561,7 +1604,22 @@ internal class BillingSession(activity: Activity) {
                             showErrorDialog(id, text(activity, R.string.error_offer_unavailable))
                             return@post
                         }
-                        launchBillingFlowDirect(activity, billing, id, buildOfferEntry(freshProduct, freshOffer), replacement)
+                        val freshEntry = buildOfferEntry(freshProduct, freshOffer)
+                        if (verifyUnchangedPrice) {
+                            val oldFirst = offer.phases.firstOrNull()
+                            val newFirst = freshEntry.phases.firstOrNull()
+                            val unchanged = oldFirst != null &&
+                                newFirst != null &&
+                                freshEntry.phases.size == offer.phases.size &&
+                                newFirst.amountMicros == oldFirst.amountMicros &&
+                                newFirst.currencyCode.equals(oldFirst.currencyCode, ignoreCase = true) &&
+                                newFirst.billingPeriod.equals(oldFirst.billingPeriod, ignoreCase = true)
+                            if (!unchanged) {
+                                showErrorDialog(id, text(activity, R.string.upgrade_price_changed))
+                                return@post
+                            }
+                        }
+                        launchBillingFlowDirect(activity, billing, id, freshEntry, replacement)
                     }
                 },
             )
@@ -2624,7 +2682,22 @@ internal class BillingSession(activity: Activity) {
         }
     }
 
-    private fun startSequentialProStackFlow(manualToken: String? = null) {
+    private fun showSequentialStackPicker(activity: Activity) {
+        if (closed || activity.isFinishing || activity.isDestroyed) return
+        val targets = TrialStackPolicy.sequentialTargetProducts
+        AlertDialog.Builder(activity)
+            .setTitle(text(activity, R.string.seq_stack_pick_title))
+            .setItems(targets.map { it.first }.toTypedArray()) { _, index ->
+                startSequentialProStackFlow(targetProductId = targets[index].second)
+            }
+            .setNegativeButton(text(activity, R.string.action_cancel), null)
+            .show()
+    }
+
+    private fun startSequentialProStackFlow(
+        manualToken: String? = null,
+        targetProductId: String = TrialStackPolicy.SUBS_VARIANT_PRODUCT_ID,
+    ) {
         if (closed) return
         val activity = activityRef.get() ?: return
         if (activity.isFinishing || activity.isDestroyed) return
@@ -2640,7 +2713,7 @@ internal class BillingSession(activity: Activity) {
             autoReconnect = false,
             fetchCountry = true,
             onReady = { billing ->
-                querySingleBatchProducts(billing, currentId, listOf(TrialStackPolicy.SUBS_VARIANT_PRODUCT_ID), "seq_stack") { outcome ->
+                querySingleBatchProducts(billing, currentId, listOf(targetProductId), "seq_stack:$targetProductId") { outcome ->
                     val products = outcome.products
                     val entries = products.flatMap { product ->
                         product.subscriptionOfferDetails.orEmpty().map { offer ->
@@ -2650,14 +2723,14 @@ internal class BillingSession(activity: Activity) {
                     val entryByOfferKey = entries.associateBy {
                         "${it.product.productId}|${it.details.offerId.orEmpty().lowercase()}"
                     }
-                    val steps = TrialStackPolicy.selectSequentialVariantOffers(toTrialStackCandidates(entries))
+                    val steps = TrialStackPolicy.selectSequentialOffers(toTrialStackCandidates(entries), targetProductId)
                     queryGoogleOneRecords(billing, currentId) { _, records ->
                         val effectiveRecords = if (!manualToken.isNullOrBlank()) {
                             listOf(
                                 SubscriptionRecord(
                                     orderId = "manual-token",
                                     packageName = SubscriptionPolicy.GOOGLE_ONE_PACKAGE,
-                                    products = listOf(TrialStackPolicy.SUBS_VARIANT_PRODUCT_ID),
+                                    products = listOf(targetProductId),
                                     purchaseToken = manualToken.trim(),
                                     purchaseState = SubscriptionRecord.STATE_PURCHASED,
                                     isAutoRenewing = true,
@@ -2672,6 +2745,7 @@ internal class BillingSession(activity: Activity) {
                             showSequentialProStackDialog(
                                 activity = currentActivity,
                                 id = currentId,
+                                targetProductId = targetProductId,
                                 steps = steps,
                                 entryByOfferKey = entryByOfferKey,
                                 activeRecords = effectiveRecords,
@@ -2690,6 +2764,7 @@ internal class BillingSession(activity: Activity) {
     private fun showSequentialProStackDialog(
         activity: Activity,
         id: Int,
+        targetProductId: String,
         steps: List<TrialStackCandidate>,
         entryByOfferKey: Map<String, OfferEntry>,
         activeRecords: List<SubscriptionRecord>,
@@ -2697,7 +2772,7 @@ internal class BillingSession(activity: Activity) {
     ) {
         if (steps.isEmpty()) {
             val emptyMessage = buildString {
-                append(text(activity, R.string.seq_stack_empty, trialStackAccountSummary(activity)))
+                append(text(activity, R.string.seq_stack_target_empty, targetProductId, trialStackAccountSummary(activity)))
                 if (!incompleteDetail.isNullOrBlank()) {
                     append("\n\n")
                     append(text(activity, R.string.error_scan_incomplete, incompleteDetail))
@@ -2706,13 +2781,13 @@ internal class BillingSession(activity: Activity) {
             AlertDialog.Builder(activity)
                 .setTitle(text(activity, R.string.seq_stack_title))
                 .setMessage(emptyMessage)
-                .setPositiveButton(text(activity, R.string.action_stack_trials)) { _, _ ->
-                    if (isCurrent(id)) startTrialStackFlow()
+                .setPositiveButton(text(activity, R.string.action_india_scan)) { _, _ ->
+                    if (isCurrent(id)) scanSkus(SkuCatalog.indiaScanSkus(), text(activity, R.string.scan_label_india))
                 }
                 .setNeutralButton(text(activity, R.string.action_account)) { _, _ ->
                     if (isCurrent(id)) {
                         showAccountPicker(activity, id, emptyList(), FilterMode.ALL, rescanOnSelect = false) {
-                            startSequentialProStackFlow()
+                            startSequentialProStackFlow(targetProductId = targetProductId)
                         }
                     }
                 }
@@ -2731,7 +2806,7 @@ internal class BillingSession(activity: Activity) {
             "${idx + 1}. ${item.offerId ?: item.basePlanId} | ${item.period} -> ${item.recurringPeriod} [$modeTag]"
         }.toTypedArray()
         AlertDialog.Builder(activity)
-            .setTitle(text(activity, R.string.seq_stack_title))
+            .setTitle("${text(activity, R.string.seq_stack_pick_title)}: $targetProductId")
             .setItems(labels) { _, index ->
                 if (!isCurrent(id)) return@setItems
                 val chosen = steps[index]
@@ -2739,12 +2814,12 @@ internal class BillingSession(activity: Activity) {
                 confirmSequentialProStep(activity, id, chosen, offerEntry, activeSub)
             }
             .setPositiveButton(text(activity, R.string.action_paste_token)) { _, _ ->
-                if (isCurrent(id)) showPasteTokenDialog(activity)
+                if (isCurrent(id)) showPasteTokenDialog(activity, targetProductId)
             }
             .setNeutralButton(text(activity, R.string.action_account)) { _, _ ->
                 if (isCurrent(id)) {
                     showAccountPicker(activity, id, emptyList(), FilterMode.ALL, rescanOnSelect = false) {
-                        startSequentialProStackFlow()
+                        startSequentialProStackFlow(targetProductId = targetProductId)
                     }
                 }
             }
@@ -2752,7 +2827,10 @@ internal class BillingSession(activity: Activity) {
             .show()
     }
 
-    private fun showPasteTokenDialog(activity: Activity) {
+    private fun showPasteTokenDialog(
+        activity: Activity,
+        targetProductId: String = TrialStackPolicy.SUBS_VARIANT_PRODUCT_ID,
+    ) {
         val input = EditText(activity).apply {
             hint = text(activity, R.string.seq_stack_paste_token_hint)
             setSingleLine(true)
@@ -2768,7 +2846,7 @@ internal class BillingSession(activity: Activity) {
                     toastShort(R.string.seq_stack_token_invalid)
                 } else {
                     toastShort(R.string.seq_stack_token_applied)
-                    startSequentialProStackFlow(manualToken = raw)
+                    startSequentialProStackFlow(manualToken = raw, targetProductId = targetProductId)
                 }
             }
             .show()
@@ -2785,9 +2863,10 @@ internal class BillingSession(activity: Activity) {
         if (activeSub != null && !activeSub.isAutoRenewing) {
             val message = text(
                 activity,
-                R.string.seq_stack_confirm_upgrade,
+                R.string.seq_stack_confirm_upgrade_target,
                 trialStackAccountSummary(activity),
                 formatRecordLabel(activeSub),
+                step.productId,
                 offerLabel,
                 step.period,
                 text(activity, R.string.seq_stack_canceled_warning),
@@ -2807,13 +2886,14 @@ internal class BillingSession(activity: Activity) {
             return
         }
         val message = if (activeSub == null) {
-            text(activity, R.string.seq_stack_confirm_new, trialStackAccountSummary(activity), offerLabel, step.period)
+            text(activity, R.string.seq_stack_confirm_new_target, trialStackAccountSummary(activity), step.productId, offerLabel, step.period)
         } else {
             text(
                 activity,
-                R.string.seq_stack_confirm_upgrade,
+                R.string.seq_stack_confirm_upgrade_target,
                 trialStackAccountSummary(activity),
                 formatRecordLabel(activeSub),
+                step.productId,
                 offerLabel,
                 step.period,
                 "",
@@ -3795,7 +3875,10 @@ internal class BillingSession(activity: Activity) {
                         detailLine,
                     ),
                 )
-                .setPositiveButton(text(activity, R.string.action_account)) { _, _ ->
+                .setPositiveButton(text(activity, R.string.action_india_scan)) { _, _ ->
+                    if (isCurrent(id)) scanSkus(SkuCatalog.indiaScanSkus(), text(activity, R.string.scan_label_india))
+                }
+                .setNeutralButton(text(activity, R.string.action_account)) { _, _ ->
                     if (isCurrent(id)) {
                         showAccountPicker(activity, id, emptyList(), FilterMode.ALL, rescanOnSelect = false)
                     }

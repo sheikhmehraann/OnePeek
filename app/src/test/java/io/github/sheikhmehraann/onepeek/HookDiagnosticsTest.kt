@@ -20,6 +20,7 @@ class HookDiagnosticsTest {
         HookDiagnostics.recordHookFailed("onepeek.bundle.details", "NoSuchMethodException")
         HookDiagnostics.recordActivityAttached("com.google.android.apps.subscriptions.red.main.MainActivity")
         HookDiagnostics.recordBillingCountry("in")
+        HookDiagnostics.recordPlayCompatibility("52.1.26-31 (85212600) | SUBS=0 DETAILS=0 UPDATE=0")
         HookDiagnostics.recordScanSummary("Quick Scan: 2/2 batches OK | 28/28 SKUs, 14 products, 25 offers")
         HookDiagnostics.recordLastCheckout("g1.5tb.ai.12months_eft: code=0 (active=1)")
 
@@ -39,6 +40,7 @@ class HookDiagnosticsTest {
         assertTrue(report.contains("XposedBridge API 93"))
         assertTrue(report.contains("1.336.1024043136 (682232)"))
         assertTrue(report.contains("Play billing country: IN"))
+        assertTrue(report.contains("Play Store compat: 52.1.26-31 (85212600) | SUBS=0 DETAILS=0 UPDATE=0"))
         assertTrue(report.contains("onepeek.activity.resume"))
         assertTrue(report.contains("onepeek.bundle.details: NoSuchMethodException"))
         assertTrue(report.contains("MainActivity"))

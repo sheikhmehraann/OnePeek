@@ -73,6 +73,8 @@ internal object TrialStackPolicy {
     const val P15M_PRODUCT_ID = "g1.2tb.ai.15months_eft"
     const val P18M_PRODUCT_ID = "g1.2tb.ai.18months_eft"
     const val SUBS_VARIANT_PRODUCT_ID = "g1.2tb.ai.subs_variant"
+    const val HELIUM_PRODUCT_ID = "g1.play.helium"
+    const val STORAGE_2TB_VARIANT_PRODUCT_ID = "g1.2tb.subs_variant"
     const val ULTRA_30TB_PRODUCT_ID = "g1.ai.pro"
     const val ULTRA_20TB_PRODUCT_ID = "g1.20tb.v2"
     val multiLineUnsupportedCountries: Set<String> = setOf("IN", "KR")
@@ -81,11 +83,26 @@ internal object TrialStackPolicy {
         "30 TB (g1.ai.pro)" to ULTRA_30TB_PRODUCT_ID,
         "20 TB (g1.20tb.v2)" to ULTRA_20TB_PRODUCT_ID,
     )
+    val sequentialTargetProducts: List<Pair<String, String>> = listOf(
+        "AI Pro 2 TB (g1.2tb.ai.subs_variant)" to SUBS_VARIANT_PRODUCT_ID,
+        "AI Plus 400 GB / Helium (g1.play.helium)" to HELIUM_PRODUCT_ID,
+        "Storage 2 TB (g1.2tb.subs_variant)" to STORAGE_2TB_VARIANT_PRODUCT_ID,
+    )
     val sequentialOfferOrder: List<String> = listOf(
         "12months-eft",
         "6months-eft",
         "6months-eft-2",
         "6months-eft-ss-2026",
+    )
+    private val heliumSequentialOfferOrder: List<String> = listOf(
+        "eft-12mo",
+        "eft-6mo",
+        "eft-3mo",
+        "eft-1mo",
+    )
+    private val storage2tbSequentialOfferOrder: List<String> = listOf(
+        "6months-eft",
+        "3months-eft",
     )
     private val excludedRiskMonths = listOf(15.0, 18.0)
     private val excludedRiskProductIds = setOf(P15M_PRODUCT_ID, P18M_PRODUCT_ID)
@@ -472,9 +489,22 @@ internal object TrialStackPolicy {
         )
     }
 
-    fun selectSequentialVariantOffers(candidates: List<TrialStackCandidate>): List<TrialStackCandidate> {
+    fun selectSequentialVariantOffers(candidates: List<TrialStackCandidate>): List<TrialStackCandidate> = selectSequentialOffers(
+        candidates = candidates,
+        productId = SUBS_VARIANT_PRODUCT_ID,
+    )
+
+    fun selectSequentialOffers(
+        candidates: List<TrialStackCandidate>,
+        productId: String,
+    ): List<TrialStackCandidate> {
+        val preferredOrder = when (productId.lowercase()) {
+            HELIUM_PRODUCT_ID -> heliumSequentialOfferOrder
+            STORAGE_2TB_VARIANT_PRODUCT_ID -> storage2tbSequentialOfferOrder
+            else -> sequentialOfferOrder
+        }
         val freeVariant = candidates.filter {
-            it.productId.equals(SUBS_VARIANT_PRODUCT_ID, ignoreCase = true) &&
+            it.productId.equals(productId, ignoreCase = true) &&
                 it.offerToken.isNotBlank() &&
                 !it.offerId.isNullOrBlank() &&
                 it.firstPhaseAmountMicros == 0L
@@ -487,8 +517,8 @@ internal object TrialStackPolicy {
         }
         return deduped.values.sortedWith(
             compareBy<TrialStackCandidate> { candidate ->
-                val idx = sequentialOfferOrder.indexOf(candidate.offerId.orEmpty().lowercase())
-                if (idx >= 0) idx else sequentialOfferOrder.size
+                val idx = preferredOrder.indexOf(candidate.offerId.orEmpty().lowercase())
+                if (idx >= 0) idx else preferredOrder.size
             }.thenByDescending { candidate ->
                 if (candidate.months > 0.0) candidate.months else periodToMonths(candidate.period)
             }.thenBy { it.offerId.orEmpty() },

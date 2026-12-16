@@ -27,5 +27,7 @@ class SkuDiscoveryTest {
             "g1.ai.ultra.3months_ip_75p.acq",
             SkuDiscovery.candidates(SkuDiscovery.Family.INTRO_PRICE, emptyList()).first(),
         )
+        assertTrue(SkuDiscovery.candidates(SkuDiscovery.Family.ARCHIVE_SWEEP, SkuCatalog.allSkus()).isNotEmpty())
+        assertTrue(SkuDiscovery.candidates(SkuDiscovery.Family.ULTRA_PROMO_MATRIX, SkuCatalog.allSkus()).isNotEmpty())
     }
 }

@@ -108,5 +108,16 @@ class SkuCatalogTest {
         assertEquals(ultra.size, ultra.toSet().size)
         assertEquals(SkuCatalog.ultraSkus.size, ultra.size)
         assertTrue(SkuCatalog.chunkSkus(quick).size <= 2)
+
+        val india = SkuCatalog.indiaScanSkus()
+        assertEquals(india.size, india.toSet().size)
+        assertTrue(india.contains("g1.2tb.ai.subs_variant"))
+        assertTrue(india.contains("g1.play.helium"))
+        assertTrue(india.contains("g1.2tb.subs_variant"))
+        assertTrue(india.contains("g1.2tb.ai.1month_eft.wb"))
+        assertTrue(india.contains("g1.helium.1month_eft.wb"))
+        assertTrue(india.contains("g1.2tb.ai.12months_eft.4"))
+        assertTrue(india.contains("g1.100gb.180days_eft"))
+        assertTrue(SkuCatalog.defaultSkus.containsAll(SkuCatalog.indiaVerifiedTrialSkus))
     }
 }

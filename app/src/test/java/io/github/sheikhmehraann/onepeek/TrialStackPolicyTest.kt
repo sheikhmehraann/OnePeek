@@ -345,4 +345,28 @@ class TrialStackPolicyTest {
         assertFalse(TrialStackPolicy.matchesReviewedUltraBundle(reviewed, changedCurrency))
         assertFalse(TrialStackPolicy.matchesReviewedUltraBundle(reviewed, null))
     }
+
+    @Test
+    fun ordersSequentialOffersForHeliumAndStorage2tbVariantInIndiaOrder() {
+        val heliumSteps = TrialStackPolicy.selectSequentialOffers(
+            listOf(
+                candidate(TrialStackPolicy.HELIUM_PRODUCT_ID, "P1M", offerId = "eft-1mo", offerToken = "t4"),
+                candidate(TrialStackPolicy.HELIUM_PRODUCT_ID, "P6M", offerId = "eft-6mo", offerToken = "t2"),
+                candidate(TrialStackPolicy.HELIUM_PRODUCT_ID, "P1Y", offerId = "eft-12mo", offerToken = "t1"),
+                candidate(TrialStackPolicy.HELIUM_PRODUCT_ID, "P3M", offerId = "eft-3mo", offerToken = "t3"),
+                candidate(TrialStackPolicy.HELIUM_PRODUCT_ID, "P1M", offerId = null, offerToken = "t_paid", micros = 399_000_000L),
+            ),
+            TrialStackPolicy.HELIUM_PRODUCT_ID,
+        )
+        assertEquals(listOf("eft-12mo", "eft-6mo", "eft-3mo", "eft-1mo"), heliumSteps.map { it.offerId })
+
+        val storage2tbSteps = TrialStackPolicy.selectSequentialOffers(
+            listOf(
+                candidate(TrialStackPolicy.STORAGE_2TB_VARIANT_PRODUCT_ID, "P13W1D", offerId = "3months-eft", offerToken = "s2"),
+                candidate(TrialStackPolicy.STORAGE_2TB_VARIANT_PRODUCT_ID, "P6M", offerId = "6months-eft", offerToken = "s1"),
+            ),
+            TrialStackPolicy.STORAGE_2TB_VARIANT_PRODUCT_ID,
+        )
+        assertEquals(listOf("6months-eft", "3months-eft"), storage2tbSteps.map { it.offerId })
+    }
 }

@@ -27,6 +27,9 @@ internal object HookDiagnostics {
     @Volatile
     private var billingCountry: String? = null
 
+    @Volatile
+    private var playCompatibility: String? = null
+
     private val installed = Collections.synchronizedSet(LinkedHashSet<String>())
     private val failed = Collections.synchronizedMap(LinkedHashMap<String, String>())
 
@@ -74,6 +77,13 @@ internal object HookDiagnostics {
 
     fun currentBillingCountry(): String? = billingCountry
 
+    fun recordPlayCompatibility(summary: String?) {
+        val clean = summary?.trim().orEmpty()
+        if (clean.isNotEmpty()) {
+            playCompatibility = clean
+        }
+    }
+
     fun installedHooks(): List<String> = synchronized(installed) { installed.toList() }
 
     fun failedHooks(): Map<String, String> = synchronized(failed) { LinkedHashMap(failed) }
@@ -93,6 +103,7 @@ internal object HookDiagnostics {
         append("Active account: $maskedEffectiveAccount\n")
         append("Observed Google One account: $maskedObservedAccount\n")
         billingCountry?.let { append("Play billing country: $it\n") }
+        playCompatibility?.let { append("Play Store compat: $it\n") }
         append("Catalog SKUs: $catalogSkuCount (Live captured: $observedSkuCount)\n")
         append("Attached activities: $attachedCount")
         lastActivity?.let { append(" (last: ${it.substringAfterLast('.')})") }
@@ -126,6 +137,7 @@ internal object HookDiagnostics {
         lastCheckout = null
         lastLaunchTrace = null
         billingCountry = null
+        playCompatibility = null
         installed.clear()
         failed.clear()
     }
