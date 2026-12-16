@@ -304,4 +304,8 @@
     <string name="dialog_addon_trials_count">Add-on Free Trials (%1$d of %2$d)</string>
     <string name="discovery_addon_trials">Add-on Free Trials Hunt (%1$d SKUs)</string>
     <string name="dialog_no_free_trials">No $0 free trials were returned on this account (%1$s).\n\nPaid plans and paid intro promos are hidden (trials-only mode).\n\nTry India Trials + Add-ons, Discovery Scan (OEM pools / Add-ons), or switch to a clean Google account.</string>
+    <string name="action_skip_next_sku">Skip to Next SKU (%1$d/%2$d)</string>
+    <string name="action_back_to_queue">Queue List</string>
+    <string name="seq_in_cross_sku_warning">\n\nIndia (IN) notice: Google Play often rejects SubscriptionUpdateParams upgrades across different SKUs or on UPI AutoPay mandates (\"item not available\"). If rejected, tap Mode -&gt; New Subscription or Skip to Next SKU.</string>
+    <string name="seq_addon_standalone_note">\n\nAdd-on checkout: launched standalone without replacing your base Google One plan (requires an active base Google One subscription on Play).</string>
 </resources>

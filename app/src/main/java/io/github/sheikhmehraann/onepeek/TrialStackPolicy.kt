@@ -85,6 +85,7 @@ internal object TrialStackPolicy {
         "20 TB (g1.20tb.v2)" to ULTRA_20TB_PRODUCT_ID,
     )
     enum class SequentialMode {
+        INDIA_UNRESTRICTED,
         INDIA_AI_PRO_ALL,
         INDIA_ALL_TIERS,
         INDIA_ADDONS,
@@ -99,6 +100,7 @@ internal object TrialStackPolicy {
         "Storage 2 TB (g1.2tb.subs_variant)" to STORAGE_2TB_VARIANT_PRODUCT_ID,
     )
     val sequentialTargetModes: List<Pair<String, SequentialMode>> = listOf(
+        "IN / India Open Free Trials First (Unrestricted + Add-ons)" to SequentialMode.INDIA_UNRESTRICTED,
         "IN / India Free Trials: All AI Pro (1-by-1)" to SequentialMode.INDIA_AI_PRO_ALL,
         "IN / India Free Trials: All Tiers + Add-ons" to SequentialMode.INDIA_ALL_TIERS,
         "IN / India Free Trials: Add-ons (YouTube, Workspace, Home, Pass)" to SequentialMode.INDIA_ADDONS,
@@ -581,6 +583,8 @@ internal object TrialStackPolicy {
     }
 
     fun sequentialSkusForMode(mode: SequentialMode): List<String> = when (mode) {
+        SequentialMode.INDIA_UNRESTRICTED -> SkuCatalog.indiaVerifiedTrialSkus
+
         SequentialMode.INDIA_AI_PRO_ALL -> extendedProCandidateSkus
 
         SequentialMode.INDIA_ALL_TIERS -> extendedAllTierCandidateSkus
@@ -613,16 +617,45 @@ internal object TrialStackPolicy {
     }
 
     /**
+     * Returns true when a $0 offer carries no promotional/EFT/OEM/student gate tags
+     * (e.g. live India `freetrial` offers and `g1.2tb.subs_variant` `6months-eft` with empty tags).
+     */
+    fun isUnrestrictedFreeTrial(candidate: TrialStackCandidate): Boolean {
+        if (isRestrictedOfferMetadata(candidate)) return false
+        if ("student" in candidate.productId.lowercase()) return false
+        val lowTags = candidate.offerTags.map { it.trim().lowercase() }
+        val gatedTag = lowTags.any { tag ->
+            tag == "eft" || tag == "promotional" || tag == "partner" || tag == "oem" || tag == "carrier" || tag == "student"
+        }
+        return !gatedTag
+    }
+
+    /**
+     * Jumps past remaining offers of the same rejected productId to the next distinct SKU
+     * in a sequential queue, falling back to the immediate next index if all remaining share the SKU.
+     */
+    fun nextDifferentProductIndex(queue: List<TrialStackCandidate>, failedIndex: Int): Int {
+        if (failedIndex < 0 || failedIndex + 1 >= queue.size) return -1
+        val failedProduct = queue[failedIndex].productId
+        for (i in (failedIndex + 1) until queue.size) {
+            if (!queue[i].productId.equals(failedProduct, ignoreCase = true)) return i
+        }
+        return failedIndex + 1
+    }
+
+    /**
      * Builds an ordered 1-by-1 Sequential Stack Queue for regions where Google Play blocks
      * multi-line subscription carts (IN/INR, KR/KRW): keeps ALL distinct free-trial offerIds
-     * per product (including all 4 subs_variant EFT offers) plus distinct trial SKUs, ordered
-     * with the canonical subs_variant / helium / 2tb chain first, then longest unrestricted
-     * trials descending so Step 1 establishes the longest base and Steps 2..N stack via mode 5.
+     * per product plus distinct trial SKUs, excludes OEM/partner-restricted offers (e.g. ss-2026)
+     * by default unless only restricted offers exist, and optionally puts open unrestricted
+     * India freetrial offers first.
      */
     fun selectSequentialQueue(
         candidates: List<TrialStackCandidate>,
         includeRiskyLong: Boolean = false,
         preferredFamily: TrialTierFamily? = null,
+        excludeRestricted: Boolean = true,
+        preferUnrestrictedFirst: Boolean = false,
     ): List<TrialStackCandidate> {
         val eligible = candidates.mapNotNull { candidate ->
             if (candidate.productId.isBlank() || candidate.offerToken.isBlank()) return@mapNotNull null
@@ -639,10 +672,26 @@ internal object TrialStackPolicy {
             normalized
         }
         if (eligible.isEmpty()) return emptyList()
+        val filtered = if (excludeRestricted) {
+            eligible.filterNot { isRestrictedOfferMetadata(it) || "student" in it.productId.lowercase() }
+                .ifEmpty { eligible }
+        } else {
+            eligible
+        }
         val deduped = LinkedHashMap<String, TrialStackCandidate>()
-        for (item in eligible) {
+        for (item in filtered) {
             val key = "${item.productId.lowercase()}|${item.basePlanId}|${item.offerId.orEmpty().lowercase()}"
             deduped.putIfAbsent(key, item)
+        }
+        if (preferUnrestrictedFirst) {
+            return deduped.values.sortedWith(
+                compareBy<TrialStackCandidate> { if (isUnrestrictedFreeTrial(it)) 0 else 1 }
+                    .thenBy { sequentialTierRank(tierFamilyOf(it.productId)) }
+                    .thenByDescending { it.months }
+                    .thenBy { sequentialAnchorRank(it) }
+                    .thenBy { it.productId.lowercase() }
+                    .thenBy { it.offerId.orEmpty().lowercase() },
+            )
         }
         return deduped.values.sortedWith(
             compareBy<TrialStackCandidate> { sequentialTierRank(tierFamilyOf(it.productId)) }

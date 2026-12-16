@@ -107,6 +107,7 @@ internal class BillingSession(activity: Activity) {
         val prorationMode: Int,
         val activeSub: SubscriptionRecord?,
         val completedKeys: Set<String> = emptySet(),
+        val failedKeys: Set<String> = emptySet(),
     )
 
     private data class BatchQueryOutcome(
@@ -3167,7 +3168,13 @@ internal class BillingSession(activity: Activity) {
                             buildOfferEntry(product, offer)
                         }
                     }
-                    val queue = buildSequentialSteps(entries, includeRiskyLong = false, preferredFamily = null)
+                    val preferOpen = mode == TrialStackPolicy.SequentialMode.INDIA_UNRESTRICTED
+                    val queue = buildSequentialSteps(
+                        entries = entries,
+                        includeRiskyLong = false,
+                        preferredFamily = null,
+                        preferUnrestrictedFirst = preferOpen,
+                    )
                     queryGoogleOneRecords(billing, currentId) { _, records ->
                         val effectiveRecords = mergeManualTokenRecord(manualToken, querySkus.firstOrNull() ?: TrialStackPolicy.SUBS_VARIANT_PRODUCT_ID, records)
                         onUi(currentId) { currentActivity ->
@@ -3178,6 +3185,7 @@ internal class BillingSession(activity: Activity) {
                                 queue = queue,
                                 activeRecords = effectiveRecords,
                                 completedKeys = emptySet(),
+                                failedKeys = emptySet(),
                                 incompleteDetail = if (outcome.isIncomplete) outcome.formatIncompleteBreakdown() else null,
                                 onReload = { token -> startSequentialQueueFlow(mode = mode, manualToken = token) },
                             )
@@ -3289,6 +3297,7 @@ internal class BillingSession(activity: Activity) {
         entries: List<OfferEntry>,
         includeRiskyLong: Boolean,
         preferredFamily: TrialTierFamily?,
+        preferUnrestrictedFirst: Boolean = false,
     ): List<SequentialStepItem> {
         val entryByKey = LinkedHashMap<String, OfferEntry>()
         for (entry in entries) {
@@ -3299,6 +3308,8 @@ internal class BillingSession(activity: Activity) {
             candidates = toTrialStackCandidates(entries),
             includeRiskyLong = includeRiskyLong,
             preferredFamily = preferredFamily,
+            excludeRestricted = true,
+            preferUnrestrictedFirst = preferUnrestrictedFirst,
         )
         return ordered.mapNotNull { candidate ->
             val key = "${candidate.productId.lowercase()}|${candidate.basePlanId}|${candidate.offerId.orEmpty().lowercase()}"
@@ -3333,6 +3344,7 @@ internal class BillingSession(activity: Activity) {
         queue: List<SequentialStepItem>,
         activeRecords: List<SubscriptionRecord>,
         completedKeys: Set<String>,
+        failedKeys: Set<String> = emptySet(),
         incompleteDetail: String? = null,
         onReload: (String?) -> Unit,
     ) {
@@ -3352,7 +3364,7 @@ internal class BillingSession(activity: Activity) {
                 }
                 .setNeutralButton(text(activity, R.string.action_account)) { _, _ ->
                     if (isCurrent(id)) {
-                        showAccountPicker(activity, id, emptyList(), FilterMode.ALL, rescanOnSelect = false) {
+                        showAccountPicker(activity, id, emptyList(), FilterMode.FREE_TRIALS, rescanOnSelect = false) {
                             onReload(null)
                         }
                     }
@@ -3362,17 +3374,25 @@ internal class BillingSession(activity: Activity) {
             return
         }
         val activeSub = SubscriptionPolicy.findReplaceable(activeRecords).firstOrNull()
-            ?: activeRecords.firstOrNull { it.isPurchased && it.purchaseToken.isNotBlank() }
-        val modeTag = when {
-            activeSub == null -> "new sub"
-            !activeSub.isAutoRenewing -> "canceled!"
-            else -> "mode=5"
-        }
         val labels = queue.mapIndexed { idx, item ->
-            val doneMark = if (item.key in completedKeys) "[DONE] " else ""
+            val statePrefix = when {
+                item.key in completedKeys -> "[DONE] "
+                item.key in failedKeys -> "[FAIL] "
+                else -> ""
+            }
+            val isAddon = TrialStackPolicy.tierFamilyOf(item.candidate.productId) == TrialTierFamily.ADDON
+            val gateTag = when {
+                isAddon -> "addon"
+                TrialStackPolicy.isUnrestrictedFreeTrial(item.candidate) -> "open"
+                else -> "EFT"
+            }
+            val modeTag = when {
+                isAddon || activeSub == null -> "new"
+                !activeSub.isAutoRenewing -> "canceled!"
+                else -> "mode=5"
+            }
             val offerTag = item.candidate.offerId ?: item.candidate.basePlanId
-            val priceTag = if (item.candidate.firstPhaseAmountMicros == 0L) item.candidate.period else OfferPricing.formatCompactPrice(item.offerEntry.phases, item.offerEntry.isEft)
-            "$doneMark${idx + 1}. ${item.candidate.productId} ($offerTag) | $priceTag -> ${item.candidate.recurringPeriod} [$modeTag]"
+            "$statePrefix${idx + 1}. ${item.candidate.productId} ($offerTag) | ${item.candidate.period} [$gateTag/$modeTag]"
         }.toTypedArray()
         AlertDialog.Builder(activity)
             .setTitle(text(activity, R.string.seq_queue_title, queue.size))
@@ -3387,6 +3407,7 @@ internal class BillingSession(activity: Activity) {
                     activeSub = activeSub,
                     prorationMode = BillingFlowParams.SubscriptionUpdateParams.ReplacementMode.CHARGE_FULL_PRICE,
                     completedKeys = completedKeys,
+                    failedKeys = failedKeys,
                 )
             }
             .setPositiveButton(text(activity, R.string.action_paste_token)) { _, _ ->
@@ -3394,7 +3415,7 @@ internal class BillingSession(activity: Activity) {
             }
             .setNeutralButton(text(activity, R.string.action_account)) { _, _ ->
                 if (isCurrent(id)) {
-                    showAccountPicker(activity, id, emptyList(), FilterMode.ALL, rescanOnSelect = false) {
+                    showAccountPicker(activity, id, emptyList(), FilterMode.FREE_TRIALS, rescanOnSelect = false) {
                         onReload(null)
                     }
                 }
@@ -3445,6 +3466,7 @@ internal class BillingSession(activity: Activity) {
         stepIndex: Int,
         activeSub: SubscriptionRecord?,
         completedKeys: Set<String>,
+        failedKeys: Set<String> = emptySet(),
     ) {
         val modes = listOf(
             "mode=5 CHARGE_FULL_PRICE (Recommended)" to BillingFlowParams.SubscriptionUpdateParams.ReplacementMode.CHARGE_FULL_PRICE,
@@ -3467,6 +3489,7 @@ internal class BillingSession(activity: Activity) {
                     activeSub = if (chosenMode == 0) null else activeSub,
                     prorationMode = if (chosenMode == 0) BillingFlowParams.SubscriptionUpdateParams.ReplacementMode.CHARGE_FULL_PRICE else chosenMode,
                     completedKeys = completedKeys,
+                    failedKeys = failedKeys,
                 )
             }
             .setNegativeButton(text(activity, R.string.action_cancel), null)
@@ -3482,25 +3505,30 @@ internal class BillingSession(activity: Activity) {
         activeSub: SubscriptionRecord?,
         prorationMode: Int,
         completedKeys: Set<String>,
+        failedKeys: Set<String> = emptySet(),
     ) {
         val item = queue.getOrNull(stepIndex) ?: return
         val step = item.candidate
         val offerEntry = item.offerEntry
         val offerLabel = step.offerId ?: step.basePlanId
+        val isAddon = TrialStackPolicy.tierFamilyOf(step.productId) == TrialTierFamily.ADDON
+        // Add-ons must never replace the user's base Google One subscription.
+        val effectiveActiveSub = if (isAddon) null else activeSub
         val state = PendingSequentialStack(
             title = title,
             queue = queue,
             stepIndex = stepIndex,
-            prorationMode = if (activeSub == null) 0 else prorationMode,
-            activeSub = activeSub,
+            prorationMode = if (effectiveActiveSub == null) 0 else prorationMode,
+            activeSub = effectiveActiveSub,
             completedKeys = completedKeys,
+            failedKeys = failedKeys,
         )
-        if (activeSub != null && !activeSub.isAutoRenewing) {
+        if (effectiveActiveSub != null && !effectiveActiveSub.isAutoRenewing) {
             val message = text(
                 activity,
                 R.string.seq_stack_confirm_upgrade_target,
                 trialStackAccountSummary(activity),
-                formatRecordLabel(activeSub),
+                formatRecordLabel(effectiveActiveSub),
                 step.productId,
                 offerLabel,
                 step.period,
@@ -3521,18 +3549,35 @@ internal class BillingSession(activity: Activity) {
                 .show()
             return
         }
-        val message = if (activeSub == null) {
-            text(activity, R.string.seq_stack_confirm_new_target, trialStackAccountSummary(activity), step.productId, offerLabel, step.period)
+        val extraNotes = buildString {
+            if (isAddon) append(text(activity, R.string.seq_addon_standalone_note))
+            if (effectiveActiveSub != null) {
+                append("\nMode: ${prorationModeShortLabel(prorationMode)}")
+                val sameSku = effectiveActiveSub.products.any { it.equals(step.productId, ignoreCase = true) }
+                val isInRegion = TrialStackPolicy.multiLineUnsupportedRegion(
+                    cachedCountryCode ?: HookDiagnostics.currentBillingCountry(),
+                    listOf(step.currencyCode),
+                ) != null
+                if (!sameSku && isInRegion) {
+                    append(text(activity, R.string.seq_in_cross_sku_warning))
+                }
+            }
+            if (AccountHint.resolveInjectionAccount() == null) {
+                append(text(activity, R.string.stack_account_unpinned_note))
+            }
+        }
+        val message = if (effectiveActiveSub == null) {
+            text(activity, R.string.seq_stack_confirm_new_target, trialStackAccountSummary(activity), step.productId, offerLabel, step.period) + extraNotes
         } else {
             text(
                 activity,
                 R.string.seq_stack_confirm_upgrade_target,
                 trialStackAccountSummary(activity),
-                formatRecordLabel(activeSub),
+                formatRecordLabel(effectiveActiveSub),
                 step.productId,
                 offerLabel,
                 step.period,
-                "\nMode: ${prorationModeShortLabel(prorationMode)}",
+                extraNotes,
             )
         }
         val dialog = AlertDialog.Builder(activity)
@@ -3541,7 +3586,7 @@ internal class BillingSession(activity: Activity) {
             .setNegativeButton(text(activity, R.string.action_cancel), null)
             .setPositiveButton(text(activity, R.string.action_checkout)) { _, _ ->
                 if (!isCurrent(id)) return@setPositiveButton
-                val replacement = activeSub?.let {
+                val replacement = effectiveActiveSub?.let {
                     ReplacementRequest(
                         oldSubscription = it,
                         prorationMode = prorationMode,
@@ -3550,10 +3595,10 @@ internal class BillingSession(activity: Activity) {
                 pendingSequentialStack = state
                 launchSequentialOfferFresh(activity, id, offerEntry, replacement)
             }
-        if (activeSub != null) {
+        if (effectiveActiveSub != null) {
             dialog.setNeutralButton(text(activity, R.string.action_change_mode, prorationModeShortLabel(prorationMode))) { _, _ ->
                 if (isCurrent(id)) {
-                    showSequentialModePicker(activity, id, title, queue, stepIndex, activeSub, completedKeys)
+                    showSequentialModePicker(activity, id, title, queue, stepIndex, effectiveActiveSub, completedKeys, failedKeys)
                 }
             }
         }
@@ -3655,7 +3700,11 @@ internal class BillingSession(activity: Activity) {
         }
         val item = failedSeq.queue.getOrNull(failedSeq.stepIndex) ?: return
         val offerTag = item.candidate.offerId ?: item.candidate.basePlanId
-        val nextIndex = failedSeq.stepIndex + 1
+        val updatedFailed = failedSeq.failedKeys + item.key
+        val nextSkuIndex = TrialStackPolicy.nextDifferentProductIndex(
+            failedSeq.queue.map { it.candidate },
+            failedSeq.stepIndex,
+        )
         onUi(id) { activity ->
             val builder = AlertDialog.Builder(activity)
                 .setTitle(text(activity, R.string.stack_failure_title, codeLabel))
@@ -3673,26 +3722,46 @@ internal class BillingSession(activity: Activity) {
                         detailLine,
                     ),
                 )
-            if (nextIndex < failedSeq.queue.size) {
-                builder.setPositiveButton(text(activity, R.string.action_try_next_step, nextIndex + 1, failedSeq.queue.size)) { _, _ ->
+            if (nextSkuIndex in failedSeq.queue.indices) {
+                builder.setPositiveButton(text(activity, R.string.action_skip_next_sku, nextSkuIndex + 1, failedSeq.queue.size)) { _, _ ->
                     if (isCurrent(id)) {
                         confirmSequentialQueueStep(
                             activity = activity,
                             id = id,
                             title = failedSeq.title,
                             queue = failedSeq.queue,
-                            stepIndex = nextIndex,
+                            stepIndex = nextSkuIndex,
                             activeSub = failedSeq.activeSub,
                             prorationMode = if (failedSeq.prorationMode == 0) BillingFlowParams.SubscriptionUpdateParams.ReplacementMode.CHARGE_FULL_PRICE else failedSeq.prorationMode,
                             completedKeys = failedSeq.completedKeys,
+                            failedKeys = updatedFailed,
                         )
                     }
                 }
             } else {
                 builder.setPositiveButton(text(activity, R.string.action_close), null)
             }
+            builder.setNeutralButton(text(activity, R.string.action_back_to_queue)) { _, _ ->
+                if (isCurrent(id)) {
+                    showSequentialQueueDialog(
+                        activity = activity,
+                        id = id,
+                        title = failedSeq.title,
+                        queue = failedSeq.queue,
+                        activeRecords = listOfNotNull(failedSeq.activeSub),
+                        completedKeys = failedSeq.completedKeys,
+                        failedKeys = updatedFailed,
+                        onReload = { token ->
+                            startSequentialQueueFlow(
+                                mode = TrialStackPolicy.SequentialMode.INDIA_UNRESTRICTED,
+                                manualToken = token,
+                            )
+                        },
+                    )
+                }
+            }
             if (failedSeq.activeSub != null) {
-                builder.setNeutralButton(text(activity, R.string.action_change_mode, prorationModeShortLabel(failedSeq.prorationMode))) { _, _ ->
+                builder.setNegativeButton(text(activity, R.string.action_change_mode, prorationModeShortLabel(failedSeq.prorationMode))) { _, _ ->
                     if (isCurrent(id)) {
                         showSequentialModePicker(
                             activity = activity,
@@ -3702,29 +3771,19 @@ internal class BillingSession(activity: Activity) {
                             stepIndex = failedSeq.stepIndex,
                             activeSub = failedSeq.activeSub,
                             completedKeys = failedSeq.completedKeys,
+                            failedKeys = updatedFailed,
                         )
                     }
                 }
             } else {
-                builder.setNeutralButton(text(activity, R.string.action_paste_token)) { _, _ ->
+                builder.setNegativeButton(text(activity, R.string.action_account)) { _, _ ->
                     if (isCurrent(id)) {
-                        showPasteTokenDialog(activity) { raw ->
-                            val manual = mergeManualTokenRecord(raw, item.candidate.productId, emptyList()).first()
-                            confirmSequentialQueueStep(
-                                activity = activity,
-                                id = id,
-                                title = failedSeq.title,
-                                queue = failedSeq.queue,
-                                stepIndex = failedSeq.stepIndex,
-                                activeSub = manual,
-                                prorationMode = BillingFlowParams.SubscriptionUpdateParams.ReplacementMode.CHARGE_FULL_PRICE,
-                                completedKeys = failedSeq.completedKeys,
-                            )
+                        showAccountPicker(activity, id, emptyList(), FilterMode.FREE_TRIALS, rescanOnSelect = false) {
+                            startSequentialQueueFlow(mode = TrialStackPolicy.SequentialMode.INDIA_UNRESTRICTED)
                         }
                     }
                 }
             }
-            builder.setNegativeButton(text(activity, R.string.action_cancel), null)
             builder.show()
         }
     }

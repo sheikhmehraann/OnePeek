@@ -417,5 +417,9 @@ internal object ModuleResources {
         R.string.dialog_addon_trials_count to "Add-on Free Trials (%1\$d of %2\$d)",
         R.string.discovery_addon_trials to "Add-on Free Trials Hunt (%1\$d SKUs)",
         R.string.dialog_no_free_trials to "No \$0 free trials were returned on this account (%1\$s).\n\nPaid plans and paid intro promos are hidden (trials-only mode).\n\nTry India Trials + Add-ons, Discovery Scan (OEM pools / Add-ons), or switch to a clean Google account.",
+        R.string.action_skip_next_sku to "Skip to Next SKU (%1\$d/%2\$d)",
+        R.string.action_back_to_queue to "Queue List",
+        R.string.seq_in_cross_sku_warning to "\n\nIndia (IN) notice: Google Play often rejects SubscriptionUpdateParams upgrades across different SKUs or on UPI AutoPay mandates (\"item not available\"). If rejected, tap Mode -> New Subscription or Skip to Next SKU.",
+        R.string.seq_addon_standalone_note to "\n\nAdd-on checkout: launched standalone without replacing your base Google One plan (requires an active base Google One subscription on Play).",
     )
 }

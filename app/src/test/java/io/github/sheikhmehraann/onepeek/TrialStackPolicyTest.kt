@@ -435,5 +435,18 @@ class TrialStackPolicyTest {
         )
         val addonQueue = TrialStackPolicy.selectSequentialQueue(addonScan, preferredFamily = TrialTierFamily.ADDON)
         assertEquals(listOf("g1.youtube_premium_individual_add_on"), addonQueue.map { it.productId })
+
+        val indiaMixed = listOf(
+            candidate("g1.2tb.ai.subs_variant", "P1Y", offerId = "12months-eft", offerToken = "t_eft12", offerTags = listOf("eft", "genai", "play", "promotional")),
+            candidate("g1.2tb.ai.subs_variant", "P6M", offerId = "6months-eft-ss-2026", offerToken = "t_ss2026", offerTags = listOf("eft", "promotional")),
+            candidate("g1.2tb.subs_variant", "P6M", offerId = "6months-eft", offerToken = "t_open6", offerTags = emptyList()),
+            candidate("g1.2tb.3months_eft", "P13W1D", offerId = "freetrial", offerToken = "t_open3", offerTags = emptyList()),
+        )
+        val openFirst = TrialStackPolicy.selectSequentialQueue(indiaMixed, preferUnrestrictedFirst = true)
+        assertEquals(
+            listOf("g1.2tb.subs_variant:6months-eft", "g1.2tb.3months_eft:freetrial", "g1.2tb.ai.subs_variant:12months-eft"),
+            openFirst.map { "${it.productId}:${it.offerId}" },
+        )
+        assertEquals(1, TrialStackPolicy.nextDifferentProductIndex(openFirst, 0))
     }
 }
