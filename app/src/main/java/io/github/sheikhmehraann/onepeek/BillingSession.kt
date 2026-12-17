@@ -273,6 +273,7 @@ internal class BillingSession(activity: Activity) {
             text(activity, R.string.menu_discovery_scan),
             text(activity, R.string.menu_account, accountSummary(activity)),
             text(activity, R.string.menu_subscriptions),
+            text(activity, R.string.menu_offer_hub),
             text(activity, R.string.menu_payments_guide),
             text(activity, R.string.menu_diagnostics),
         )
@@ -291,8 +292,9 @@ internal class BillingSession(activity: Activity) {
                     8 -> showDiscoveryScanPicker(activity)
                     9 -> showAccountPicker(activity, requestId, emptyList(), FilterMode.FREE_TRIALS, rescanOnSelect = false)
                     10 -> queryActiveSubscriptions()
-                    11 -> showPaymentsGuide(activity)
-                    12 -> showDiagnostics()
+                    11 -> showOfferHubMenu(activity)
+                    12 -> showPaymentsGuide(activity)
+                    13 -> showDiagnostics()
                 }
             }
             .setNegativeButton(text(activity, R.string.action_close), null)
@@ -807,6 +809,178 @@ internal class BillingSession(activity: Activity) {
             }
             .setNegativeButton(text(activity, R.string.action_close), null)
             .show()
+    }
+
+    private fun showOfferHubMenu(activity: Activity) {
+        if (closed || activity.isFinishing || activity.isDestroyed) return
+        AccountHint.load(activity.applicationContext)
+        syncObservedAccount(activity)
+        val country = cachedCountryCode ?: HookDiagnostics.currentBillingCountry()
+        val countryLabel = country ?: "All"
+        val myCountryCount = OfficialOfferHub.filterOffers(OfferHubFilter.MY_COUNTRY, country).size
+        val aiProCount = OfficialOfferHub.filterOffers(OfferHubFilter.AI_PRO_FREE, country).size
+        val noDeviceCount = OfficialOfferHub.filterOffers(OfferHubFilter.NO_DEVICE, country).size
+        val allCount = OfficialOfferHub.offers.size
+        val entries = arrayOf(
+            text(activity, R.string.offer_hub_student_item),
+            text(activity, R.string.offer_hub_my_country_item, countryLabel, myCountryCount),
+            text(activity, R.string.offer_hub_ai_pro_item, aiProCount),
+            text(activity, R.string.offer_hub_no_device_item, noDeviceCount),
+            text(activity, R.string.offer_hub_all_item, allCount),
+            text(activity, R.string.offer_hub_open_github),
+        )
+        AlertDialog.Builder(activity)
+            .setTitle(text(activity, R.string.offer_hub_title, OfficialOfferHub.CATALOG_DATE))
+            .setItems(entries) { _, index ->
+                when (index) {
+                    0 -> showStudentOfferDialog(activity)
+                    1 -> showOfficialOfferList(activity, OfferHubFilter.MY_COUNTRY)
+                    2 -> showOfficialOfferList(activity, OfferHubFilter.AI_PRO_FREE)
+                    3 -> showOfficialOfferList(activity, OfferHubFilter.NO_DEVICE)
+                    4 -> showOfficialOfferList(activity, OfferHubFilter.ALL)
+                    5 -> openExternalUrl(activity, OfficialOfferHub.HUB_REPO_URL)
+                }
+            }
+            .setNegativeButton(text(activity, R.string.action_close), null)
+            .show()
+    }
+
+    private fun showStudentOfferDialog(activity: Activity) {
+        if (closed || activity.isFinishing || activity.isDestroyed) return
+        AlertDialog.Builder(activity)
+            .setTitle(text(activity, R.string.student_offer_title))
+            .setMessage(text(activity, R.string.student_offer_message, accountSummary(activity), billingCountryLabel()))
+            .setPositiveButton(text(activity, R.string.action_open_ai_student)) { _, _ ->
+                openExternalUrl(activity, OfficialOfferHub.STUDENT_OFFER_URL)
+            }
+            .setNeutralButton(text(activity, R.string.action_scan_student_skus)) { _, _ ->
+                scanSkus(
+                    OfficialOfferHub.studentPlaySkus,
+                    text(activity, R.string.scan_label_student),
+                    FilterMode.FREE_TRIALS,
+                )
+            }
+            .setNegativeButton(text(activity, R.string.action_back)) { _, _ ->
+                showOfferHubMenu(activity)
+            }
+            .show()
+    }
+
+    private fun showOfficialOfferList(activity: Activity, filter: OfferHubFilter) {
+        if (closed || activity.isFinishing || activity.isDestroyed) return
+        val country = cachedCountryCode ?: HookDiagnostics.currentBillingCountry()
+        val items = OfficialOfferHub.filterOffers(filter, country)
+        val filterLabel = when (filter) {
+            OfferHubFilter.MY_COUNTRY -> "Country: ${country ?: "All"}"
+            OfferHubFilter.STUDENT -> "Student Offers"
+            OfferHubFilter.AI_PRO_FREE -> "Active AI Pro Free"
+            OfferHubFilter.NO_DEVICE -> "No-Device Offers"
+            OfferHubFilter.ALL -> "All Official Offers"
+        }
+        if (items.isEmpty()) {
+            AlertDialog.Builder(activity)
+                .setTitle(text(activity, R.string.offer_hub_list_title, filterLabel, 0))
+                .setMessage(text(activity, R.string.offer_hub_empty, filterLabel))
+                .setPositiveButton(text(activity, R.string.offer_hub_open_github)) { _, _ ->
+                    openExternalUrl(activity, OfficialOfferHub.HUB_REPO_URL)
+                }
+                .setNegativeButton(text(activity, R.string.action_back)) { _, _ ->
+                    showOfferHubMenu(activity)
+                }
+                .show()
+            return
+        }
+        val rows = items.map { offer ->
+            val statusTag = when (offer.status) {
+                OfferHubStatus.ACTIVE -> "Active"
+                OfferHubStatus.INVITATION_ONLY -> "Invite"
+                OfferHubStatus.UNVERIFIED -> "Unverified"
+            }
+            "[${offer.compactBadge()}] ${offer.title} (${offer.partner} | $statusTag)"
+        }.toTypedArray()
+        AlertDialog.Builder(activity)
+            .setTitle(text(activity, R.string.offer_hub_list_title, filterLabel, items.size))
+            .setItems(rows) { _, index ->
+                showOfficialOfferDetail(activity, items[index], filter)
+            }
+            .setNeutralButton(text(activity, R.string.offer_hub_open_github)) { _, _ ->
+                openExternalUrl(activity, OfficialOfferHub.HUB_REPO_URL)
+            }
+            .setNegativeButton(text(activity, R.string.action_back)) { _, _ ->
+                showOfferHubMenu(activity)
+            }
+            .show()
+    }
+
+    private fun showOfficialOfferDetail(activity: Activity, offer: OfficialOffer, backFilter: OfferHubFilter) {
+        if (closed || activity.isFinishing || activity.isDestroyed) return
+        val country = cachedCountryCode ?: HookDiagnostics.currentBillingCountry()
+        val countryLabel = country ?: "Unknown"
+        val countryStatus = when {
+            country.isNullOrBlank() -> if (offer.countries.isEmpty()) "Global / varies" else offer.countries.take(8).joinToString(", ")
+            offer.matchesCountry(country) -> "Supported ($country)"
+            else -> "Not listed for $country (${offer.countries.take(6).joinToString(", ")})"
+        }
+        val durationText = offer.durationMonths?.let { "$it months" } ?: "Varies"
+        val priceText = if (offer.freeOffer) "\$0 (Free trial)" else "Discounted / paid"
+        val statusText = when (offer.status) {
+            OfferHubStatus.ACTIVE -> "Active"
+            OfferHubStatus.INVITATION_ONLY -> "Invitation / account-targeted"
+            OfferHubStatus.UNVERIFIED -> "Unverified / check official terms"
+        }
+        val eligText = when (offer.eligibility) {
+            OfferHubEligibility.STUDENT -> "Student"
+            OfferHubEligibility.ACCOUNT -> "Account"
+            OfferHubEligibility.EDUCATION -> "Education"
+            OfferHubEligibility.DEVICE -> "Device purchase"
+            OfferHubEligibility.CARRIER -> "Carrier plan"
+            OfferHubEligibility.MEMBERSHIP -> "Paid membership"
+        }
+        val builder = AlertDialog.Builder(activity)
+            .setTitle(offer.title)
+            .setMessage(
+                text(
+                    activity,
+                    R.string.offer_hub_detail_message,
+                    offer.partner,
+                    offer.plan,
+                    durationText,
+                    priceText,
+                    statusText,
+                    eligText,
+                    offer.verification ?: "None / standard",
+                    offer.deadline ?: "Not published",
+                    countryLabel,
+                    countryStatus,
+                    offer.notes,
+                    "${OfficialOfferHub.CATALOG_DATE} (${OfficialOfferHub.CATALOG_COMMIT})",
+                ),
+            )
+            .setPositiveButton(
+                text(
+                    activity,
+                    if (offer.redeemUrl != null) R.string.action_open_redeem else R.string.action_open_terms,
+                ),
+            ) { _, _ ->
+                openExternalUrl(activity, offer.actionUrl)
+            }
+            .setNegativeButton(text(activity, R.string.action_back)) { _, _ ->
+                showOfficialOfferList(activity, backFilter)
+            }
+        if (offer.relatedPlaySkus.isNotEmpty()) {
+            builder.setNeutralButton(text(activity, R.string.action_scan_related_skus)) { _, _ ->
+                scanSkus(
+                    offer.relatedPlaySkus,
+                    offer.title,
+                    FilterMode.FREE_TRIALS,
+                )
+            }
+        } else if (offer.redeemUrl != null && offer.sourceUrl != offer.redeemUrl) {
+            builder.setNeutralButton(text(activity, R.string.action_open_terms)) { _, _ ->
+                openExternalUrl(activity, offer.sourceUrl)
+            }
+        }
+        builder.show()
     }
 
     private fun showPaymentsGuide(activity: Activity) {

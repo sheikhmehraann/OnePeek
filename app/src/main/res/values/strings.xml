@@ -347,4 +347,23 @@
     <string name="action_confirm_free_ok">Yes, $0 Free [OK]</string>
     <string name="action_mark_paid_bad">No, Paid [BAD]</string>
     <string name="error_paid_offer_blocked">Blocked: Google Play returned a paid first phase (not $0 free trial) for %1$s. Trials-only mode will never launch paid offers.</string>
+    <string name="menu_offer_hub">Student &amp; Official Offer Hub</string>
+    <string name="offer_hub_title">Official Google AI Offer Hub (%1$s)</string>
+    <string name="offer_hub_student_item">Google AI Student Offer (one.google.com/ai-student)</string>
+    <string name="offer_hub_my_country_item">Offers for My Country (%1$s) (%2$d)</string>
+    <string name="offer_hub_ai_pro_item">Active Google AI Pro Free Trials (%1$d)</string>
+    <string name="offer_hub_no_device_item">No-Device Offers: Student / Account / Edu (%1$d)</string>
+    <string name="offer_hub_all_item">All Tracked Official Offers (%1$d)</string>
+    <string name="offer_hub_open_github">Open google-ai-offer-hub on GitHub</string>
+    <string name="student_offer_title">Google AI Student Offer (SheerID)</string>
+    <string name="student_offer_message">Account: %1$s | Play country: %2$s\nPortal: https://one.google.com/ai-student\nDeadline: 2026-12-31\n\n- US students: Google AI Pro (5 TB), 12 months free ($0), then $19.99/mo.\n- 140+ non-US markets (incl. India): Google AI Plus (400 GB), 12 months free ($0), plus discounted Student AI Pro / YouTube bundles in select markets.\n- Exclusions: Canada, Hong Kong, Macau, Tunisia; Family Group non-managers, supervised accounts, and carrier/Fi bundles.\n\nRequires real SheerID university verification (cannot be bypassed by hooks). After verifying or on a previously verified student account, tap Scan Student Play SKUs.</string>
+    <string name="action_open_ai_student">Open ai-student</string>
+    <string name="action_scan_student_skus">Scan Student SKUs</string>
+    <string name="scan_label_student">Student SKUs</string>
+    <string name="offer_hub_list_title">%1$s (%2$d)</string>
+    <string name="offer_hub_empty">No tracked official offers matched %1$s. Open google-ai-offer-hub on GitHub for the latest updates.</string>
+    <string name="offer_hub_detail_message">Partner: %1$s\nPlan: %2$s | Duration: %3$s | Price: %4$s\nStatus: %5$s | Eligibility: %6$s\nVerification: %7$s | Deadline: %8$s\nCountry (%9$s): %10$s\n\n%11$s\n\nCatalog snapshot: %12$s (hoangsvit/google-ai-offer-hub)</string>
+    <string name="action_open_redeem">Open Claim Page</string>
+    <string name="action_open_terms">Open Official Terms</string>
+    <string name="action_scan_related_skus">Scan Play SKUs</string>
 </resources>
